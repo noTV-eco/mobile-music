@@ -1,0 +1,14 @@
+id: mobile-music
+name: noTV Music Mobile & Tablet
+kind: client
+version: 1.0.0
+repo: https://git.noemt.dev/noemt/mobile-music.git
+description: Dedicated Flutter Android and iOS phone/tablet Apple Music client with background audio, lock-screen controls, synced lyrics, and notifications.
+requires:
+  - sso
+  - music
+  - design
+optional: []
+runtime:
+  type: flutter
+provides: {}
