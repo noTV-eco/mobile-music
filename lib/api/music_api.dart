@@ -7,123 +7,417 @@ import '../models/music_models.dart';
 
 class UnauthorizedException implements Exception {
   const UnauthorizedException();
+
+  @override
+  String toString() => 'Unauthorized';
+}
+
+class ApiException implements Exception {
+  const ApiException(this.statusCode, this.message);
+
+  final int statusCode;
+  final String message;
+
+  @override
+  String toString() => message;
 }
 
 class MusicApi {
   MusicApi({required SsoClient sso, http.Client? httpClient})
-      : this._(sso, httpClient ?? http.Client());
+    : this._(sso, httpClient ?? http.Client());
 
   MusicApi._(this._sso, this._http);
 
   final SsoClient _sso;
   final http.Client _http;
+  Future<void> Function()? onAudioDiscontinuity;
 
   Map<String, String> get authHeaders => _sso.authHeaders();
+  http.Client get httpClient => _http;
 
-  Future<Map<String, dynamic>> _getJson(String path) async {
-    final uri = Uri.parse(path.startsWith('http') ? path : '$kMediaOrigin$path');
-    final r = await _http.get(uri, headers: _sso.authHeaders());
-    if (r.statusCode == 401) throw const UnauthorizedException();
-    if (r.statusCode >= 400) throw Exception('HTTP ${r.statusCode}: ${r.body}');
-    return jsonDecode(r.body) as Map<String, dynamic>;
+  static String _extractError(String body, int statusCode) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic>) {
+        final detail = decoded['detail'];
+        if (detail is String && detail.trim().isNotEmpty) return detail.trim();
+        final err = decoded['error'];
+        if (err is String && err.trim().isNotEmpty) return err.trim();
+      }
+    } catch (_) {}
+    return 'HTTP $statusCode';
   }
 
-  Future<Map<String, dynamic>> _postJson(String path, Map<String, dynamic> body) async {
-    final uri = Uri.parse(path.startsWith('http') ? path : '$kMediaOrigin$path');
+  Future<Map<String, dynamic>> _getJson(String path) async {
+    final uri = Uri.parse(
+      path.startsWith('http') ? path : '$kMediaOrigin$path',
+    );
+    final r = await _http.get(uri, headers: _sso.authHeaders()).timeout(const Duration(seconds: 20));
+    if (r.statusCode == 401) throw const UnauthorizedException();
+    if (r.statusCode >= 400) {
+      throw ApiException(r.statusCode, _extractError(r.body, r.statusCode));
+    }
+    final decoded = jsonDecode(r.body);
+    return decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
+  }
+
+  Future<Map<String, dynamic>> _postJson(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    final uri = Uri.parse(
+      path.startsWith('http') ? path : '$kMediaOrigin$path',
+    );
     final r = await _http.post(
       uri,
       headers: _sso.authHeaders({'Content-Type': 'application/json'}),
       body: jsonEncode(body),
-    );
+    ).timeout(const Duration(seconds: 20));
     if (r.statusCode == 401) throw const UnauthorizedException();
-    if (r.statusCode >= 400) throw Exception('HTTP ${r.statusCode}: ${r.body}');
-    return jsonDecode(r.body) as Map<String, dynamic>;
+    if (r.statusCode >= 400) {
+      throw ApiException(r.statusCode, _extractError(r.body, r.statusCode));
+    }
+    if (r.body.trim().isEmpty) return <String, dynamic>{};
+    final decoded = jsonDecode(r.body);
+    return decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
   }
+
+  AppleState? _parseNullableState(Map<String, dynamic> d) {
+    if (!d.containsKey('playing') &&
+        !d.containsKey('queue') &&
+        !d.containsKey('song')) {
+      return null;
+    }
+    return AppleState.fromJson(d);
+  }
+
+  Uri audioStreamUri({int burst = 14, bool fresh = true, int? tag}) {
+    final params = <String, String>{
+      'burst': '${burst.clamp(0, 120)}',
+      'fresh': fresh ? '1' : '0',
+      if (tag != null) 't': '$tag',
+    };
+    return Uri.parse('$kMediaOrigin/app/api/audio')
+        .replace(queryParameters: params);
+  }
+
+  Uri continuityEventsUri({
+    required String deviceId,
+    required String deviceName,
+    String kind = 'phone',
+  }) {
+    return Uri.parse('$kMediaOrigin/app/api/continuity/events').replace(
+      queryParameters: {'deviceId': deviceId, 'kind': kind, 'name': deviceName},
+    );
+  }
+
+  Uri auxStreamUri() => Uri.parse('$kMediaOrigin/app/api/aux/tv/stream');
+
+  // --- Apple Music player & catalog ---
 
   Future<AppleState> getAppleState() async {
     final d = await _getJson('/app/api/apple/state');
     return AppleState.fromJson(d);
   }
 
-  Future<Map<String, dynamic>> appleOp(String operation, [Map<String, dynamic> payload = const {}]) {
-    return _postJson('/app/api/apple', {'operation': operation, 'payload': payload});
-  }
-
-  Future<List<MusicTrack>> charts() async {
-    final d = await appleOp('charts');
-    final list = (d['items'] ?? d['songs'] ?? d['charts'] ?? const []) as List;
-    return list.whereType<Map<String, dynamic>>().map(MusicTrack.fromJson).toList();
-  }
-
-  Future<List<MusicTrack>> library(String kind, {int offset = 0}) async {
-    final d = await appleOp('library', {'kind': kind, 'offset': offset});
-    final list = (d['items'] ?? d['songs'] ?? d['playlists'] ?? d['albums'] ?? const []) as List;
-    return list.whereType<Map<String, dynamic>>().map(MusicTrack.fromJson).toList();
-  }
-
-  Future<({String title, List<MusicTrack> tracks})> collection(String kind, String id, {bool library = false}) async {
-    final d = await appleOp('collection', {'kind': kind, 'id': id, 'library': library});
-    final raw = (d['tracks'] ?? d['items'] ?? const []) as List;
-    return (
-      title: (d['title'] ?? d['name'] ?? 'Collection').toString(),
-      tracks: raw.whereType<Map<String, dynamic>>().map(MusicTrack.fromJson).toList(),
-    );
-  }
-
-  Future<List<MusicTrack>> search(String query) async {
-    final d = await _getJson('/app/api/apple/search?q=${Uri.encodeQueryComponent(query.trim())}');
-    final out = <MusicTrack>[];
-    for (final key in const ['songs', 'albums', 'playlists', 'items']) {
-      final list = d[key];
-      if (list is List) {
-        out.addAll(list.whereType<Map<String, dynamic>>().map(MusicTrack.fromJson));
-      }
+  Future<Map<String, dynamic>> appleOp(
+    String operation, [
+    Map<String, dynamic> payload = const {},
+  ]) async {
+    final d = await _postJson('/app/api/apple', {
+      'operation': operation,
+      'payload': payload,
+    });
+    final err = d['error'];
+    if (err is String && err.trim().isNotEmpty) {
+      throw ApiException(502, err.trim());
     }
-    return out;
+    if (const {'seek', 'skip', 'index', 'play', 'lyricSeek'}.contains(operation)) {
+      await onAudioDiscontinuity?.call();
+    }
+    return d;
   }
 
-  Future<void> playIds(List<String> ids, {int index = 0}) => appleOp('play', {'ids': ids, 'index': index});
-
-  Future<void> playCollection(String kind, String id) => appleOp('play', {'kind': kind, 'id': id});
-
-  Future<void> togglePlay() => appleOp('toggle');
-
-  Future<void> pause() => appleOp('pause');
-
-  Future<void> skip(int delta) => appleOp('skip', {'delta': delta});
-
-  Future<void> seek(double positionSec) => appleOp('seek', {'position': positionSec});
-
-  Future<void> jumpToIndex(int index) => appleOp('index', {'index': index});
-
-  Future<void> setVolume(double value) => appleOp('volume', {'value': value.clamp(0.0, 1.0)});
-
-  Future<void> setShuffle(bool enabled) => appleOp('shuffle', {'value': enabled ? 1 : 0});
-
-  Future<void> setRepeat(int mode) => appleOp('repeat', {'value': mode.clamp(0, 2)});
-
-  Future<void> queueNext(MusicTrack track) {
-    final payload = track.isCollection ? {'kind': track.kind, 'id': track.id} : {'ids': [track.id]};
-    return appleOp('queueNext', payload);
+  Future<ChartsData> charts() async {
+    final d = await appleOp('charts');
+    return ChartsData.fromJson(d);
   }
 
-  Future<List<LyricLine>> lyrics() async {
+  Future<LibraryPage> library(String kind, {int offset = 0}) async {
+    final d = await appleOp('library', {'kind': kind, 'offset': offset});
+    return LibraryPage.fromJson(d, kind: kind);
+  }
+
+  Future<CollectionDetail> collection(
+    String kind,
+    String id, {
+    bool library = false,
+    MusicTrack? fallback,
+  }) async {
+    final d = await appleOp('collection', {
+      'kind': kind,
+      'id': id,
+      'library': library,
+    });
+    return CollectionDetail.fromJson(d, fallback: fallback);
+  }
+
+  Future<SearchResults> search(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const SearchResults();
+    final safe = trimmed.length > 300 ? trimmed.substring(0, 300) : trimmed;
+    final d = await _getJson(
+      '/app/api/apple/search?q=${Uri.encodeQueryComponent(safe)}',
+    );
+    return SearchResults.fromJson(d);
+  }
+
+  Future<AppleState?> playIds(List<String> ids, {int index = 0}) async {
+    final d = await appleOp('play', {'ids': ids, 'index': index});
+    return _parseNullableState(d);
+  }
+
+  Future<AppleState?> playCollection(
+    String kind,
+    String id, {
+    bool library = false,
+  }) async {
+    final d = await appleOp('play', {
+      'kind': kind,
+      'id': id,
+      'library': library,
+    });
+    return _parseNullableState(d);
+  }
+
+  Future<AppleState?> togglePlay() async =>
+      _parseNullableState(await appleOp('toggle'));
+
+  Future<AppleState?> pause() async =>
+      _parseNullableState(await appleOp('pause'));
+
+  Future<AppleState?> skip(int delta) async =>
+      _parseNullableState(await appleOp('skip', {'delta': delta}));
+
+  Future<AppleState?> seek(double positionSec) async => _parseNullableState(
+    await appleOp('seek', {'position': positionSec < 0 ? 0.0 : positionSec}),
+  );
+
+  Future<AppleState?> jumpToIndex(int index) async =>
+      _parseNullableState(await appleOp('index', {'index': index}));
+
+  Future<AppleState?> setVolume(double value) async => _parseNullableState(
+    await appleOp('volume', {'value': value.clamp(0.0, 1.0)}),
+  );
+
+  Future<AppleState?> setShuffle(bool enabled) async =>
+      _parseNullableState(await appleOp('shuffle', {'value': enabled ? 1 : 0}));
+
+  Future<AppleState?> setRepeat(int mode) async =>
+      _parseNullableState(await appleOp('repeat', {'value': mode.clamp(0, 2)}));
+
+  Future<void> queueNext(MusicTrack track) async {
+    final payload = track.isCollection
+        ? {'kind': track.normalizedKind, 'id': track.id}
+        : {
+            'ids': [track.bestId],
+          };
+    await appleOp('queueNext', payload);
+  }
+
+  Future<void> queueLater(MusicTrack track) async {
+    final payload = track.isCollection
+        ? {'kind': track.normalizedKind, 'id': track.id}
+        : {
+            'ids': [track.bestId],
+          };
+    await appleOp('queueLater', payload);
+  }
+
+  Future<LyricsData> lyrics() async {
     final d = await appleOp('lyrics');
-    final list = (d['lines'] ?? d['lyrics'] ?? const []) as List;
-    return list.whereType<Map<String, dynamic>>().map(LyricLine.fromJson).toList();
+    return LyricsData.fromJson(d);
   }
 
-  Future<void> seekLyricLine(int index) => appleOp('lyricSeek', {'index': index});
+  Future<void> seekLyricLine(int index) async {
+    await appleOp('lyricSeek', {'index': index});
+  }
 
-  Future<void> addToLibrary(String id) => appleOp('addToLibrary', {'id': id});
+  Future<void> addToLibrary(String id, {String kind = 'song'}) async {
+    await appleOp('addToLibrary', {
+      'id': id,
+      if (kind.isNotEmpty) 'kind': kind,
+    });
+  }
 
-  Future<List<ContinuitySession>> continuitySessions() async {
-    final d = await _getJson('/app/api/continuity/sessions');
-    return (d['sessions'] as List? ?? const [])
+  Future<void> addToPlaylist(String playlistId, String songId) async {
+    await appleOp('addToPlaylist', {
+      'playlistId': playlistId,
+      'songId': songId,
+    });
+  }
+
+  Future<void> createPlaylist(String name) async {
+    await appleOp('createPlaylist', {'name': name.trim()});
+  }
+
+  Future<StreamerSettings> getStreamerSettings() async {
+    final d = await appleOp('settings');
+    return StreamerSettings.fromJson(d);
+  }
+
+  Future<StreamerSettings> updateStreamerSettings({
+    bool? crossfade,
+    int? crossfadeSeconds,
+    bool? autoSkipEnabled,
+    double? autoSkipSeconds,
+    bool? autoLoopPlaylist,
+    bool? autoPlayPlaylist,
+  }) async {
+    final patch = <String, dynamic>{
+      'crossfade': ?crossfade,
+      if (crossfadeSeconds != null)
+        'crossfadeSeconds': crossfadeSeconds.clamp(1, 12),
+      'autoSkipEnabled': ?autoSkipEnabled,
+      if (autoSkipSeconds != null)
+        'autoSkipSeconds': autoSkipSeconds.clamp(0.5, 10.0),
+      'autoLoopPlaylist': ?autoLoopPlaylist,
+      'autoPlayPlaylist': ?autoPlayPlaylist,
+    };
+    final d = await appleOp('settings', patch);
+    return StreamerSettings.fromJson(d);
+  }
+
+  // --- Continuity / Device Handoff ---
+
+  Future<double?> continuityHeartbeat({
+    required String deviceId,
+    required String deviceName,
+    String kind = 'phone',
+    PlaybackSnapshot? snapshot,
+  }) async {
+    final d = await _postJson('/app/api/continuity/heartbeat', {
+      'deviceId': deviceId,
+      'deviceName': deviceName,
+      'kind': kind,
+      'snapshot': snapshot?.toJson(),
+    });
+    final st = d['serverTime'];
+    return st is num ? st.toDouble() : null;
+  }
+
+  Future<({List<ContinuitySession> sessions, double? serverTime})>
+  continuitySessions({String deviceId = ''}) async {
+    final qs = deviceId.isNotEmpty
+        ? '?deviceId=${Uri.encodeQueryComponent(deviceId)}'
+        : '';
+    final d = await _getJson('/app/api/continuity/sessions$qs');
+    final list = (d['sessions'] as List? ?? const [])
         .whereType<Map<String, dynamic>>()
         .map(ContinuitySession.fromJson)
         .toList();
+    final st = d['serverTime'];
+    return (sessions: list, serverTime: st is num ? st.toDouble() : null);
   }
 
-  Future<void> handoffTo(String deviceId) => _postJson('/app/api/continuity/handoff', {'targetDeviceId': deviceId});
+  Future<Map<String, dynamic>> handoffTo(
+    String targetDeviceId,
+    PlaybackSnapshot snapshot,
+  ) {
+    return _postJson('/app/api/continuity/handoff', {
+      'targetDeviceId': targetDeviceId,
+      'snapshot': snapshot.toJson(),
+    });
+  }
+
+  Future<void> continuityAck({
+    required String handoffId,
+    required String deviceId,
+  }) async {
+    await _postJson('/app/api/continuity/ack', {
+      'handoffId': handoffId,
+      'deviceId': deviceId,
+    });
+  }
+
+  Future<void> continuityQueueAdd({
+    required String targetDeviceId,
+    required MusicTrack track,
+    String mode = 'later',
+  }) async {
+    final art = track.sizedArtwork(400);
+    await _postJson('/app/api/continuity/queue/add', {
+      'targetDeviceId': targetDeviceId,
+      'mode': mode == 'next' ? 'next' : 'later',
+      'item': {
+        'mediaType': 'music',
+        'itemId': track.bestId,
+        'title': track.title,
+        'subtitle': track.artist,
+        'artworkUrl': (art.startsWith('https://') || art.startsWith('/'))
+            ? art
+            : '',
+      },
+    });
+  }
+
+  // --- Pass the Aux Host Controls ---
+
+  Future<AuxSession?> getAuxSession() async {
+    final d = await _getJson('/app/api/aux/session');
+    if (d['active'] != true || d['session'] is! Map<String, dynamic>) {
+      return null;
+    }
+    return AuxSession.fromJson(d['session'] as Map<String, dynamic>);
+  }
+
+  Future<AuxSession?> startAuxSession({
+    int ttlMinutes = 240,
+    int skipThreshold = 2,
+    bool rotate = false,
+  }) async {
+    final d = await _postJson('/app/api/aux/session', {
+      'ttlMinutes': ttlMinutes,
+      'skipThreshold': skipThreshold,
+      if (rotate) 'rotate': true,
+    });
+    if (d['active'] != true || d['session'] is! Map<String, dynamic>) {
+      return null;
+    }
+    return AuxSession.fromJson(d['session'] as Map<String, dynamic>);
+  }
+
+  Future<AuxSession?> controlAuxSession(
+    String action, [
+    Map<String, dynamic> extra = const {},
+  ]) async {
+    final d = await _postJson('/app/api/aux/session/control', {
+      'action': action,
+      ...extra,
+    });
+    if (d['active'] != true || d['session'] is! Map<String, dynamic>) {
+      return null;
+    }
+    return AuxSession.fromJson(d['session'] as Map<String, dynamic>);
+  }
+
+  Future<AuxSession?> pauseAux() => controlAuxSession('pause');
+  Future<AuxSession?> resumeAux() => controlAuxSession('resume');
+  Future<AuxSession?> closeAux() => controlAuxSession('close');
+  Future<AuxSession?> extendAux([int ttlMinutes = 60]) =>
+      controlAuxSession('extend', {'ttlMinutes': ttlMinutes});
+  Future<AuxSession?> kickAuxGuest(
+    String guestId, {
+    bool removeTracks = true,
+  }) => controlAuxSession('kick', {
+    'guestId': guestId,
+    'removeTracks': removeTracks,
+  });
+  Future<AuxSession?> removeAuxTrack(String queueItemId) =>
+      controlAuxSession('remove', {'queueItemId': queueItemId});
+  Future<AuxSession?> approveAuxTrack([String queueItemId = '']) =>
+      controlAuxSession('play_next', {
+        if (queueItemId.isNotEmpty) 'queueItemId': queueItemId,
+      });
+  Future<AuxSession?> skipAuxTrack() => controlAuxSession('skip');
 }

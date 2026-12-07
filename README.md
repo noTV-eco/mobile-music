@@ -25,3 +25,20 @@ flutter test
 flutter build apk --debug
 flutter build ios --no-codesign
 ```
+
+The app follows the signed-in account language (English/German) and falls back to
+its device language at login. Browse and library collections open a track list;
+long-press a catalog item for queue and library actions. The player has separate
+phone tabs so controls, lyrics and queue remain usable on short displays.
+
+Live state reconnects automatically, with polling while disconnected. Local audio
+uses native authenticated HTTPS headers and opens a fresh stream after playback
+jumps. Household handoff uses the receiving device's acknowledgement; guest party
+controls use the existing Aux API. These flows require a valid account and running
+music backend.
+
+Verification: `flutter analyze`, `flutter test`, and
+`ANDROID_HOME=/opt/android-sdk flutter build apk --release`. The release build
+currently uses this scaffold's debug signing configuration. Lock-screen controls,
+background survival, audible lyric timing and iOS builds still require real-device
+verification; an APK build alone does not establish those behaviors.

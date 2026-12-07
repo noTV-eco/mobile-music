@@ -1,79 +1,296 @@
+import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../models/music_models.dart';
 
-class MusicAudioHandler extends BaseAudioHandler {
-  final AudioPlayer _player = AudioPlayer();
+enum AudioStreamStatus { idle, connecting, playing, reconnecting, error }
 
-  void Function()? onToggleRequested;
-  void Function()? onSkipNextRequested;
-  void Function()? onSkipPrevRequested;
-  void Function(Duration pos)? onSeekRequested;
+class AudioStreamState {
+  const AudioStreamState({
+    this.active = false,
+    this.status = AudioStreamStatus.idle,
+    this.error,
+    this.latencySec = 0.95,
+  });
 
-  bool get localAudioActive => _player.playing;
+  final bool active;
+  final AudioStreamStatus status;
+  final String? error;
+  final double latencySec;
 
-  Future<void> startAudioStream(Map<String, String> headers) async {
-    await _player.setAudioSource(
-      AudioSource.uri(Uri.parse('$kMediaOrigin/app/api/audio'), headers: headers),
+  AudioStreamState copyWith({
+    bool? active,
+    AudioStreamStatus? status,
+    String? error,
+    bool clearError = false,
+    double? latencySec,
+  }) {
+    return AudioStreamState(
+      active: active ?? this.active,
+      status: status ?? this.status,
+      error: clearError ? null : (error ?? this.error),
+      latencySec: latencySec ?? this.latencySec,
     );
-    await _player.play();
+  }
+}
+
+class MusicAudioHandler extends BaseAudioHandler {
+  MusicAudioHandler({AudioPlayer? player}) : _player = player ?? AudioPlayer(useProxyForRequestHeaders: false) {
+    _playerStateSub = _player.playerStateStream.listen(_onPlayerState);
+    _eventSub = _player.playbackEventStream.listen(
+      (_) {},
+      onError: (Object err, StackTrace _) {
+        if (!_wantStream) return;
+        _scheduleReconnect(err.toString());
+      },
+    );
   }
 
-  Future<void> stopAudioStream() => _player.stop();
+  final AudioPlayer _player;
+  final ValueNotifier<AudioStreamState> streamState = ValueNotifier(
+    const AudioStreamState(),
+  );
+
+  StreamSubscription<PlayerState>? _playerStateSub;
+  StreamSubscription<PlaybackEvent>? _eventSub;
+  Timer? _reconnectTimer;
+
+  bool _wantStream = false;
+  bool _serverPlaying = false;
+  int _streamSeq = 0;
+  int _reconnectAttempts = 0;
+  Map<String, String> Function()? _headersProvider;
+
+  Future<void> Function()? onPlayRequested;
+  Future<void> Function()? onPauseRequested;
+  Future<void> Function()? onSkipNextRequested;
+  Future<void> Function()? onSkipPrevRequested;
+  Future<void> Function(Duration pos)? onSeekRequested;
+  void Function()? onLocalAudioStopped;
+
+  bool get localAudioActive => _wantStream;
+
+  void _onPlayerState(PlayerState ps) {
+    if (!_wantStream) return;
+    if (ps.processingState == ProcessingState.ready && ps.playing) {
+      _reconnectAttempts = 0;
+      if (streamState.value.status != AudioStreamStatus.playing) {
+        streamState.value = streamState.value.copyWith(
+          active: true,
+          status: AudioStreamStatus.playing,
+          clearError: true,
+        );
+      }
+    } else if (ps.processingState == ProcessingState.completed) {
+      // Live MP3 stream ended unexpectedly — open a clean fresh connection.
+      _scheduleReconnect('Stream ended');
+    }
+  }
+
+  Future<void> startAudioStream(
+    Map<String, String> Function() headersProvider, {
+    bool fresh = true,
+  }) async {
+    _headersProvider = headersProvider;
+    _wantStream = true;
+    _reconnectAttempts = 0;
+    _reconnectTimer?.cancel();
+    streamState.value = const AudioStreamState(
+      active: true,
+      status: AudioStreamStatus.connecting,
+    );
+    await _openFreshStream(fresh: fresh);
+  }
+
+  Future<void> _openFreshStream({bool fresh = true}) async {
+    if (!_wantStream) return;
+    final headers = _headersProvider?.call() ?? const <String, String>{};
+    final seq = ++_streamSeq;
+    final uri = Uri.parse('$kMediaOrigin/app/api/audio').replace(
+      queryParameters: {
+        'burst': '14',
+        'fresh': fresh ? '1' : '0',
+        't': '${DateTime.now().millisecondsSinceEpoch}_$seq',
+      },
+    );
+    try {
+      await _player.stop();
+      if (!_wantStream || seq != _streamSeq) return;
+      await _player.setAudioSource(
+        AudioSource.uri(uri, headers: headers),
+        preload: true,
+      );
+      if (!_wantStream || seq != _streamSeq) return;
+      unawaited(_player.play());
+      streamState.value = streamState.value.copyWith(
+        active: true,
+        status: AudioStreamStatus.playing,
+        clearError: true,
+      );
+    } catch (e) {
+      if (!_wantStream || seq != _streamSeq) return;
+      _scheduleReconnect(e.toString());
+      rethrow;
+    }
+  }
+
+  void _scheduleReconnect(String reason) {
+    if (!_wantStream) return;
+    _reconnectAttempts++;
+    final delayMs = (1200 << (_reconnectAttempts - 1).clamp(0, 4)).clamp(
+      1200,
+      12000,
+    );
+    streamState.value = streamState.value.copyWith(
+      active: true,
+      status: _reconnectAttempts > 3
+          ? AudioStreamStatus.error
+          : AudioStreamStatus.reconnecting,
+      error: reason,
+    );
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(Duration(milliseconds: delayMs), () {
+      if (_wantStream) {
+        _openFreshStream(fresh: true).catchError((_) {});
+      }
+    });
+  }
+
+  Future<void> refreshAfterDiscontinuity() async {
+    if (!_wantStream) return;
+    _reconnectTimer?.cancel();
+    // Never resume an old HTTP byte range after seek/skip/play.
+    await _openFreshStream().catchError((_) {});
+  }
+
+  Future<void> stopAudioStream() async {
+    _wantStream = false;
+    _streamSeq++;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    try {
+      await _player.stop();
+    } catch (_) {}
+    streamState.value = const AudioStreamState(
+      active: false,
+      status: AudioStreamStatus.idle,
+    );
+  }
 
   void syncState(AppleState st) {
+    final resumed = !_serverPlaying && st.playing;
+    final paused = _serverPlaying && !st.playing;
+    _serverPlaying = st.playing;
+    if (_wantStream && resumed && !_player.playing) {
+      unawaited(_openFreshStream().catchError((_) {}));
+    } else if (_wantStream && paused) {
+      unawaited(_player.pause().catchError((_) {}));
+    }
     final art = st.sizedArtwork(512);
-    mediaItem.add(MediaItem(
-      id: st.songId.isNotEmpty ? st.songId : st.title,
-      title: st.title.isNotEmpty ? st.title : 'noTV Music',
-      artist: st.artist,
-      album: st.album,
-      duration: st.durationSec > 0 ? Duration(milliseconds: (st.durationSec * 1000).round()) : null,
-      artUri: art.isNotEmpty ? Uri.tryParse(art) : null,
-    ));
-    playbackState.add(PlaybackState(
-      controls: [
-        MediaControl.skipToPrevious,
-        st.playing ? MediaControl.pause : MediaControl.play,
-        MediaControl.skipToNext,
-        MediaControl.stop,
-      ],
-      systemActions: const {MediaAction.seek},
-      processingState: AudioProcessingState.ready,
-      playing: st.playing,
-      updatePosition: Duration(milliseconds: (st.positionSec * 1000).round()),
-    ));
+    mediaItem.add(
+      MediaItem(
+        id: st.bestSongId.isNotEmpty
+            ? st.bestSongId
+            : (st.title.isNotEmpty ? st.title : 'notv-music'),
+        title: st.title.isNotEmpty ? st.title : 'noTV Music',
+        artist: st.artist,
+        album: st.album,
+        duration: st.durationSec > 0
+            ? Duration(milliseconds: (st.durationSec * 1000).round())
+            : null,
+        artUri: art.isNotEmpty ? Uri.tryParse(art) : null,
+      ),
+    );
+    playbackState.add(
+      PlaybackState(
+        controls: [
+          MediaControl.skipToPrevious,
+          st.playing ? MediaControl.pause : MediaControl.play,
+          MediaControl.skipToNext,
+          MediaControl.stop,
+        ],
+        androidCompactActionIndices: const [0, 1, 2],
+        systemActions: const {
+          MediaAction.seek,
+          MediaAction.play,
+          MediaAction.pause,
+          MediaAction.playPause,
+          MediaAction.skipToNext,
+          MediaAction.skipToPrevious,
+          MediaAction.stop,
+        },
+        processingState: st.hasSong
+            ? AudioProcessingState.ready
+            : AudioProcessingState.idle,
+        playing: st.playing,
+        speed: st.playing ? 1.0 : 0.0,
+        updatePosition: Duration(milliseconds: (st.positionSec * 1000).round()),
+      ),
+    );
   }
 
   @override
   Future<void> play() async {
-    onToggleRequested?.call();
-    if (!_player.playing && _player.audioSource != null) {
-      await _player.play();
+    if (!_serverPlaying) {
+      await onPlayRequested?.call();
+    }
+    if (_wantStream && !_player.playing) {
+      await _openFreshStream(fresh: true).catchError((_) {});
     }
   }
 
   @override
   Future<void> pause() async {
-    onToggleRequested?.call();
-    if (_player.playing) await _player.pause();
+    if (_serverPlaying) {
+      await onPauseRequested?.call();
+    }
+    if (_player.playing) {
+      try {
+        await _player.pause();
+      } catch (_) {}
+    }
   }
 
   @override
-  Future<void> skipToNext() async => onSkipNextRequested?.call();
+  Future<void> skipToNext() async {
+    await onSkipNextRequested?.call();
+  }
 
   @override
-  Future<void> skipToPrevious() async => onSkipPrevRequested?.call();
+  Future<void> skipToPrevious() async {
+    await onSkipPrevRequested?.call();
+  }
 
   @override
-  Future<void> seek(Duration position) async => onSeekRequested?.call(position);
+  Future<void> seek(Duration position) async {
+    await onSeekRequested?.call(position);
+  }
 
   @override
   Future<void> stop() async {
     await stopAudioStream();
-    playbackState.add(playbackState.value.copyWith(playing: false, processingState: AudioProcessingState.idle));
+    onLocalAudioStopped?.call();
+    playbackState.add(
+      playbackState.value.copyWith(
+        playing: false,
+        speed: 0.0,
+        processingState: AudioProcessingState.idle,
+      ),
+    );
+  }
+
+  Future<void> dispose() async {
+    _wantStream = false;
+    _streamSeq++;
+    _reconnectTimer?.cancel();
+    await _playerStateSub?.cancel();
+    await _eventSub?.cancel();
+    await _player.dispose();
+    streamState.dispose();
   }
 }
 
@@ -81,23 +298,35 @@ class MusicNotifications {
   MusicNotifications._();
   static final MusicNotifications instance = MusicNotifications._();
 
-  final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+  final FlutterLocalNotificationsPlugin _plugin =
+      FlutterLocalNotificationsPlugin();
   MusicAudioHandler? audioHandler;
   bool _ready = false;
+
+  MusicAudioHandler ensureAudioHandler() {
+    return audioHandler ??= MusicAudioHandler();
+  }
 
   Future<void> init() async {
     if (_ready) return;
     _ready = true;
 
-    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-    const iosInit = DarwinInitializationSettings(
-      requestAlertPermission: true,
-      requestBadgePermission: true,
-      requestSoundPermission: true,
-    );
-    await _plugin.initialize(const InitializationSettings(android: androidInit, iOS: iosInit));
-    final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-    await android?.requestNotificationsPermission();
+    try {
+      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const iosInit = DarwinInitializationSettings(
+        requestAlertPermission: true,
+        requestBadgePermission: true,
+        requestSoundPermission: true,
+      );
+      await _plugin.initialize(
+        const InitializationSettings(android: androidInit, iOS: iosInit),
+      );
+      final android = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
+      await android?.requestNotificationsPermission();
+    } catch (_) {}
 
     try {
       audioHandler = await AudioService.init(
@@ -108,24 +337,29 @@ class MusicNotifications {
           androidNotificationOngoing: true,
         ),
       );
-    } catch (_) {}
+    } catch (_) {
+      audioHandler ??= MusicAudioHandler();
+    }
   }
 
   Future<void> notifyEvent(String title, String body) async {
-    await _plugin.show(
-      DateTime.now().millisecondsSinceEpoch & 0x7FFFFFFF,
-      title,
-      body,
-      const NotificationDetails(
-        android: AndroidNotificationDetails(
-          'noemt_music_events',
-          'Music & Handoff Alerts',
-          channelDescription: 'Track updates, lyrics sync, and device handoff alerts',
-          importance: Importance.defaultImportance,
-          priority: Priority.defaultPriority,
+    try {
+      await _plugin.show(
+        DateTime.now().millisecondsSinceEpoch & 0x7FFFFFFF,
+        title,
+        body,
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'noemt_music_events',
+            'Music & Handoff Alerts',
+            channelDescription:
+                'Track updates, lyrics sync, and device handoff alerts',
+            importance: Importance.defaultImportance,
+            priority: Priority.defaultPriority,
+          ),
+          iOS: DarwinNotificationDetails(),
         ),
-        iOS: DarwinNotificationDetails(),
-      ),
-    );
+      );
+    } catch (_) {}
   }
 }
