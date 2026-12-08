@@ -39,6 +39,10 @@ class NoemtTheme {
   static const Color panelLight = Color(0xFFFFFFFF);
   static const Color lineLight = Color(0xFFE1E3E8);
 
+  /// Semantic status colours (online / live, paused / warning).
+  static const Color success = Color(0xFF22A35A);
+  static const Color warning = Color(0xFFE08A00);
+
   /// Minimum interactive size (Material guideline).
   static const double minTap = 48;
 

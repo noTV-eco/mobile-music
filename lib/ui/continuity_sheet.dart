@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/app_strings.dart';
 import '../models/music_models.dart';
 import '../services/continuity_service.dart';
+import '../theme.dart';
+import 'state_views.dart';
 
 Future<void> showContinuitySheet({
   required BuildContext context,
@@ -16,6 +18,7 @@ Future<void> showContinuitySheet({
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
+    useSafeArea: true,
     builder: (ctx) => _ContinuitySheetBody(
       continuity: continuity,
       strings: strings,
@@ -66,7 +69,7 @@ class _ContinuitySheetBodyState extends State<_ContinuitySheetBody> {
       final list = await widget.continuity.fetchOtherSessions();
       if (mounted) setState(() => _sessions = list);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = friendlyError(widget.strings, e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -122,28 +125,19 @@ class _ContinuitySheetBodyState extends State<_ContinuitySheetBody> {
             ],
             const SizedBox(height: 8),
             if (_loading)
-              const Padding(
-                padding: EdgeInsets.all(28),
-                child: Center(child: CircularProgressIndicator()),
+              const ExcludeSemantics(
+                child: SkeletonList(count: 2, shrinkWrap: true),
               )
             else if (_sessions.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 28),
-                child: Column(
-                  children: [
-                    Icon(
-                      Icons.devices_other_rounded,
-                      size: 42,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      s.tr('no_devices_online'),
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                  ],
-                ),
+              StatusView(
+                icon: Icons.devices_other_rounded,
+                title: s.tr('household_devices'),
+                message: s.tr('no_devices_online'),
+                actionLabel: s.tr('refresh'),
+                actionIcon: Icons.refresh_rounded,
+                onAction: _load,
+                compact: true,
+                scrollable: false,
               )
             else
               ConstrainedBox(
@@ -199,8 +193,10 @@ class _ContinuitySheetBodyState extends State<_ContinuitySheetBody> {
                                   decoration: BoxDecoration(
                                     shape: BoxShape.circle,
                                     color: dev.online
-                                        ? Colors.green
-                                        : Colors.grey,
+                                        ? NoemtTheme.success
+                                        : Theme.of(
+                                            context,
+                                          ).colorScheme.outline,
                                   ),
                                 ),
                               ],

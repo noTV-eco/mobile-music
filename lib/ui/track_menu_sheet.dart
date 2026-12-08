@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../api/music_api.dart';
 import '../l10n/app_strings.dart';
 import '../models/music_models.dart';
+import '../theme.dart';
 import 'artwork_image.dart';
+import 'state_views.dart';
 
 Future<void> showTrackMenuSheet({
   required BuildContext context,
@@ -18,6 +20,7 @@ Future<void> showTrackMenuSheet({
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
+    useSafeArea: true,
     builder: (ctx) => _TrackMenuSheet(
       api: api,
       strings: strings,
@@ -72,9 +75,7 @@ class _TrackMenuSheetState extends State<_TrackMenuSheet> {
       }
     } catch (e) {
       if (mounted) {
-        widget.onToast(
-          widget.strings.tr('error_generic', {'error': e.toString()}),
-        );
+        widget.onToast(friendlyError(widget.strings, e));
       }
     } finally {
       if (mounted) setState(() => _loadingPlaylists = false);
@@ -85,14 +86,13 @@ class _TrackMenuSheetState extends State<_TrackMenuSheet> {
     Future<void> Function() action,
     String successMessage,
   ) async {
+    tapHaptic();
     Navigator.of(context).pop();
     try {
       await action();
       widget.onToast(successMessage);
     } catch (e) {
-      widget.onToast(
-        widget.strings.tr('error_generic', {'error': e.toString()}),
-      );
+      widget.onToast(friendlyError(widget.strings, e));
     }
   }
 
@@ -110,16 +110,22 @@ class _TrackMenuSheetState extends State<_TrackMenuSheet> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              padding: const EdgeInsets.fromLTRB(
+                Space.lg,
+                0,
+                Space.lg,
+                Space.md,
+              ),
               child: Row(
                 children: [
                   ArtworkImage(
                     url: t.sizedArtwork(120),
-                    width: 48,
-                    height: 48,
-                    borderRadius: 8,
+                    width: 56,
+                    height: 56,
+                    borderRadius: Radii.sm,
+                    circular: t.isArtist,
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: Space.md),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -128,17 +134,19 @@ class _TrackMenuSheetState extends State<_TrackMenuSheet> {
                           t.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 16,
-                          ),
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
                         if (t.artist.isNotEmpty)
                           Text(
                             t.artist,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
+                                ),
                           ),
                       ],
                     ),
@@ -230,14 +238,17 @@ class _TrackMenuSheetState extends State<_TrackMenuSheet> {
                     ),
                     const Divider(height: 1),
                     if (_loadingPlaylists)
-                      const Padding(
-                        padding: EdgeInsets.all(24),
-                        child: CircularProgressIndicator(),
+                      const Flexible(
+                        child: ExcludeSemantics(
+                          child: SkeletonList(count: 4, shrinkWrap: true),
+                        ),
                       )
                     else if (_playlists.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Text(s.tr('no_playlists_available')),
+                      StatusView(
+                        icon: Icons.queue_music_rounded,
+                        title: s.tr('no_playlists_available'),
+                        compact: true,
+                        scrollable: false,
                       )
                     else
                       Flexible(
@@ -249,9 +260,9 @@ class _TrackMenuSheetState extends State<_TrackMenuSheet> {
                             return ListTile(
                               leading: ArtworkImage(
                                 url: p.sizedArtwork(96),
-                                width: 40,
-                                height: 40,
-                                borderRadius: 6,
+                                width: 44,
+                                height: 44,
+                                borderRadius: Radii.xs,
                               ),
                               title: Text(
                                 p.title,

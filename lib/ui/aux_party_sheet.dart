@@ -7,7 +7,9 @@ import '../api/music_api.dart';
 import '../l10n/app_strings.dart';
 import '../models/music_models.dart';
 import '../services/sse_client.dart';
+import '../theme.dart';
 import 'artwork_image.dart';
+import 'state_views.dart';
 
 Future<void> showAuxPartySheet({
   required BuildContext context,
@@ -151,7 +153,7 @@ class _AuxPartySheetBodyState extends State<_AuxPartySheetBody> {
       final s = await widget.api.getAuxSession();
       _setSession(s);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = friendlyError(widget.strings, e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -171,10 +173,8 @@ class _AuxPartySheetBodyState extends State<_AuxPartySheetBody> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _error = e.toString());
-        widget.onToast(
-          widget.strings.tr('error_generic', {'error': e.toString()}),
-        );
+        setState(() => _error = friendlyError(widget.strings, e));
+        widget.onToast(friendlyError(widget.strings, e));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -210,8 +210,8 @@ class _AuxPartySheetBodyState extends State<_AuxPartySheetBody> {
                       : s.tr('aux_active_badge'),
                 ),
                 backgroundColor: sess.isPaused
-                    ? Colors.orange.withValues(alpha: 0.18)
-                    : Colors.green.withValues(alpha: 0.18),
+                    ? NoemtTheme.warning.withValues(alpha: 0.18)
+                    : NoemtTheme.success.withValues(alpha: 0.18),
                 side: BorderSide.none,
               ),
             IconButton(
@@ -222,13 +222,13 @@ class _AuxPartySheetBodyState extends State<_AuxPartySheetBody> {
           ],
         ),
         if (_error != null) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: Space.sm),
           Text(_error!, style: TextStyle(color: cs.error)),
         ],
         const SizedBox(height: 12),
         if (_loading && sess == null)
           const Padding(
-            padding: EdgeInsets.all(36),
+            padding: EdgeInsets.all(Space.xxl),
             child: Center(child: CircularProgressIndicator()),
           )
         else if (sess == null)
@@ -340,10 +340,21 @@ class _AuxPartySheetBodyState extends State<_AuxPartySheetBody> {
                         ),
                         onPressed: _busy
                             ? null
-                            : () => _run(
-                                widget.api.closeAux,
-                                s.tr('aux_party_closed'),
-                              ),
+                            : () async {
+                                final ok = await confirmAction(
+                                  context,
+                                  strings: s,
+                                  title: s.tr('aux_close_confirm_title'),
+                                  message: s.tr('aux_close_confirm_body'),
+                                  confirmLabel: s.tr('aux_close'),
+                                );
+                                if (ok) {
+                                  await _run(
+                                    widget.api.closeAux,
+                                    s.tr('aux_party_closed'),
+                                  );
+                                }
+                              },
                         icon: const Icon(Icons.close_rounded),
                         label: Text(s.tr('aux_close')),
                       ),
@@ -429,9 +440,20 @@ class _AuxPartySheetBodyState extends State<_AuxPartySheetBody> {
                         icon: const Icon(Icons.delete_outline_rounded),
                         onPressed: _busy
                             ? null
-                            : () => _run(
-                                () => widget.api.removeAuxTrack(item.id),
-                              ),
+                            : () async {
+                                final ok = await confirmAction(
+                                  context,
+                                  strings: s,
+                                  title: s.tr('aux_remove_confirm_title'),
+                                  message: item.title,
+                                  confirmLabel: s.tr('aux_remove'),
+                                );
+                                if (ok) {
+                                  await _run(
+                                    () => widget.api.removeAuxTrack(item.id),
+                                  );
+                                }
+                              },
                       ),
                     ],
                   ),
@@ -465,10 +487,22 @@ class _AuxPartySheetBodyState extends State<_AuxPartySheetBody> {
                       deleteButtonTooltipMessage: s.tr('aux_kick'),
                       onDeleted: _busy
                           ? null
-                          : () => _run(
-                              () => widget.api.kickAuxGuest(g.guestId),
-                              s.tr('aux_guest_kicked'),
-                            ),
+                          : () async {
+                              final ok = await confirmAction(
+                                context,
+                                strings: s,
+                                title: s.tr('aux_kick_confirm_title', {
+                                  'name': g.nickname,
+                                }),
+                                confirmLabel: s.tr('aux_kick'),
+                              );
+                              if (ok) {
+                                await _run(
+                                  () => widget.api.kickAuxGuest(g.guestId),
+                                  s.tr('aux_guest_kicked'),
+                                );
+                              }
+                            },
                     ),
                   )
                   .toList(),
