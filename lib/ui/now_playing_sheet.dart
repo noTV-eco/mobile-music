@@ -259,12 +259,26 @@ class _NowPlayingViewState extends State<NowPlayingView> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: Space.xl),
               child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(formatDuration(shown), style: labelStyle),
-                  const Spacer(),
-                  Text(
-                    st.durationSec > 0 ? '-${formatDuration(remaining)}' : '',
-                    style: labelStyle,
+                  // Scale down instead of overflowing with large text.
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(formatDuration(shown), style: labelStyle),
+                    ),
+                  ),
+                  const SizedBox(width: Space.sm),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        st.durationSec > 0
+                            ? '-${formatDuration(remaining)}'
+                            : '',
+                        style: labelStyle,
+                      ),
+                    ),
                   ),
                 ],
               ),
