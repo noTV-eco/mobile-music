@@ -10,18 +10,6 @@ import '../api/music_api.dart';
 import '../l10n/app_strings.dart';
 import '../theme.dart';
 
-/// Formats seconds as m:ss (or h:mm:ss). Negative/NaN values become 0:00.
-String formatDuration(double seconds) {
-  if (seconds.isNaN || seconds.isInfinite || seconds < 0) seconds = 0;
-  final total = seconds.floor();
-  final h = total ~/ 3600;
-  final m = (total % 3600) ~/ 60;
-  final s = total % 60;
-  final ss = s.toString().padLeft(2, '0');
-  if (h > 0) return '$h:${m.toString().padLeft(2, '0')}:$ss';
-  return '$m:$ss';
-}
-
 /// Maps an exception to a friendly, translated message (never raw exception text).
 String friendlyError(AppStrings s, Object error) {
   if (error is UnauthorizedException) return s.tr('signed_out_expired');

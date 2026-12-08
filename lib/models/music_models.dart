@@ -43,11 +43,15 @@ String _formatArtworkUrl(String raw, int size) {
       .replaceAll('/600x600', '/${size}x$size');
 }
 
+/// Formats seconds as m:ss, or h:mm:ss for an hour or more.
 String formatDuration(double seconds) {
   final total = seconds.isFinite && seconds > 0 ? seconds.floor() : 0;
-  final m = total ~/ 60;
+  final h = total ~/ 3600;
+  final m = (total % 3600) ~/ 60;
   final s = total % 60;
-  return '$m:${s.toString().padLeft(2, '0')}';
+  final ss = s.toString().padLeft(2, '0');
+  if (h > 0) return '$h:${m.toString().padLeft(2, '0')}:$ss';
+  return '$m:$ss';
 }
 
 class MusicTrack {
