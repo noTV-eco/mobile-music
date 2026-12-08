@@ -42,8 +42,10 @@ class NoemtTheme {
   /// Minimum interactive size (Material guideline).
   static const double minTap = 48;
 
-  static ThemeData light() => _build(Brightness.light);
-  static ThemeData dark() => _build(Brightness.dark);
+  static final ThemeData _light = _build(Brightness.light);
+  static final ThemeData _dark = _build(Brightness.dark);
+  static ThemeData light() => _light;
+  static ThemeData dark() => _dark;
 
   static ThemeData _build(Brightness brightness) {
     final dark = brightness == Brightness.dark;
