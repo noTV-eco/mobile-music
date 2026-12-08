@@ -175,8 +175,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 ? Icons.visibility_outlined
                 : Icons.visibility_off_outlined,
           ),
-          onPressed: () =>
-              setState(() => _obscurePassword = !_obscurePassword),
+          onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
         ),
       ),
       onSubmitted: (_) => _submit(),
@@ -313,9 +312,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                     textInputAction: TextInputAction.go,
                                     decoration: InputDecoration(
                                       labelText: s.tr('sso_cookie_label'),
-                                      prefixIcon: const Icon(
-                                        Icons.key_rounded,
-                                      ),
+                                      prefixIcon: const Icon(Icons.key_rounded),
                                     ),
                                     onSubmitted: (_) => _submitCookie(),
                                   ),

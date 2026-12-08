@@ -38,6 +38,7 @@ class StatusView extends StatelessWidget {
     this.actionIcon,
     this.onAction,
     this.compact = false,
+    this.scrollable = true,
   });
 
   /// Standard error state with a retry button.
@@ -65,6 +66,9 @@ class StatusView extends StatelessWidget {
   final IconData? actionIcon;
   final VoidCallback? onAction;
   final bool compact;
+
+  /// When false the view sizes to its content (for use inside slivers/lists).
+  final bool scrollable;
 
   @override
   Widget build(BuildContext context) {
@@ -108,22 +112,25 @@ class StatusView extends StatelessWidget {
         ],
       ],
     );
+    final padded = Padding(
+      padding: const EdgeInsets.all(Space.xl),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 360),
+        child: content,
+      ),
+    );
+    if (!scrollable) return Center(child: padded);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final padded = Padding(
-          padding: const EdgeInsets.all(Space.xl),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 360),
-            child: content,
-          ),
-        );
         // Scrollable so it never overflows in landscape / large text, and so
         // RefreshIndicator can be pulled on an empty list.
         return SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              minHeight: constraints.hasBoundedHeight ? constraints.maxHeight : 0,
+              minHeight: constraints.hasBoundedHeight
+                  ? constraints.maxHeight
+                  : 0,
               minWidth: constraints.hasBoundedWidth ? constraints.maxWidth : 0,
             ),
             child: Center(child: padded),
@@ -159,9 +166,10 @@ class _SkeletonPulseState extends State<SkeletonPulse>
 
   @override
   Widget build(BuildContext context) => FadeTransition(
-    opacity: Tween(begin: 0.45, end: 1.0).animate(
-      CurvedAnimation(parent: _c, curve: Curves.easeInOut),
-    ),
+    opacity: Tween(
+      begin: 0.45,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _c, curve: Curves.easeInOut)),
     child: widget.child,
   );
 }
@@ -206,9 +214,15 @@ class SkeletonGrid extends StatelessWidget {
           children: [
             AspectRatio(aspectRatio: 1, child: SkeletonBox(radius: Radii.md)),
             SizedBox(height: Space.md),
-            FractionallySizedBox(widthFactor: 0.8, child: SkeletonBox(height: 12)),
+            FractionallySizedBox(
+              widthFactor: 0.8,
+              child: SkeletonBox(height: 12),
+            ),
             SizedBox(height: Space.sm),
-            FractionallySizedBox(widthFactor: 0.5, child: SkeletonBox(height: 10)),
+            FractionallySizedBox(
+              widthFactor: 0.5,
+              child: SkeletonBox(height: 10),
+            ),
           ],
         ),
       ),
@@ -261,15 +275,14 @@ class SkeletonList extends StatelessWidget {
 /// Grid layout shared by the browse/library/search grids and their skeleton:
 /// square artwork plus a label area whose height follows the text scale, so
 /// 2x text never overflows the card.
-SliverGridDelegate trackGridDelegate(TextScaler scaler) =>
-    _ArtworkGridDelegate(
-      labelExtent:
-          Space.md +
-          scaler.scale(14) * 1.5 +
-          Space.xxs +
-          scaler.scale(12) * 1.5 +
-          Space.sm,
-    );
+SliverGridDelegate trackGridDelegate(TextScaler scaler) => _ArtworkGridDelegate(
+  labelExtent:
+      Space.md +
+      scaler.scale(14) * 1.5 +
+      Space.xxs +
+      scaler.scale(12) * 1.5 +
+      Space.sm,
+);
 
 class _ArtworkGridDelegate extends SliverGridDelegate {
   const _ArtworkGridDelegate({required this.labelExtent});

@@ -258,9 +258,11 @@ class AppStrings {
     'track_count': '{count} songs',
     'signed_in_as': 'Signed in as {email}',
     'sign_out_confirm_title': 'Sign out?',
-    'sign_out_confirm_body': 'Playback on this device stops and you need to sign in again.',
+    'sign_out_confirm_body':
+        'Playback on this device stops and you need to sign in again.',
     'aux_close_confirm_title': 'End the party?',
-    'aux_close_confirm_body': 'Guests are disconnected and their queue is cleared.',
+    'aux_close_confirm_body':
+        'Guests are disconnected and their queue is cleared.',
     'aux_remove_confirm_title': 'Remove this request?',
     'aux_kick_confirm_title': 'Remove {name} from the party?',
     'confirm': 'Confirm',
@@ -465,7 +467,8 @@ class AppStrings {
     // Polish: states, login, controls, account
     'error_title': 'Etwas ist schiefgelaufen',
     'error_action_failed': 'Das hat nicht geklappt. Bitte versuche es erneut.',
-    'network_error': 'Keine Verbindung zu noTV. Prüfe dein Netzwerk und versuche es erneut.',
+    'network_error':
+        'Keine Verbindung zu noTV. Prüfe dein Netzwerk und versuche es erneut.',
     'browse_empty_title': 'Noch nichts zu entdecken',
     'library_empty_title': 'Deine Mediathek ist leer',
     'library_empty_action': 'Musik entdecken',
@@ -479,7 +482,8 @@ class AppStrings {
     'pull_to_refresh_hint': 'Zum Aktualisieren nach unten ziehen',
     'sign_in_title': 'Willkommen bei noTV Music',
     'login_failed': 'E-Mail oder Passwort ist falsch.',
-    'twofa_failed': 'Der Code hat nicht funktioniert. Prüfe ihn und versuche es erneut.',
+    'twofa_failed':
+        'Der Code hat nicht funktioniert. Prüfe ihn und versuche es erneut.',
     'cookie_invalid': 'Dieses Sitzungs-Cookie ist ungültig oder abgelaufen.',
     'show_password': 'Passwort anzeigen',
     'hide_password': 'Passwort verbergen',
@@ -500,14 +504,16 @@ class AppStrings {
     'sign_out_confirm_title': 'Abmelden?',
     'sign_out_confirm_body': 'Die Wiedergabe auf diesem Gerät stoppt und du musst dich erneut anmelden.',
     'aux_close_confirm_title': 'Party beenden?',
-    'aux_close_confirm_body': 'Gäste werden getrennt und ihre Warteschlange wird geleert.',
+    'aux_close_confirm_body':
+        'Gäste werden getrennt und ihre Warteschlange wird geleert.',
     'aux_remove_confirm_title': 'Diesen Wunsch entfernen?',
     'aux_kick_confirm_title': '{name} aus der Party entfernen?',
     'confirm': 'Bestätigen',
     'device_handoff_short': 'Wiedergabe auf TV, Handy oder Browser verschieben',
     'aux_short': 'Gäste fügen Songs vom Handy hinzu',
     'listen_here_sub': 'noTV-Audio auf dieses Handy streamen',
-    'listening_here_sub': 'Tippen, um das Streaming auf diesem Gerät zu beenden',
+    'listening_here_sub':
+        'Tippen, um das Streaming auf diesem Gerät zu beenden',
     'about_section': 'App',
     'app_version': 'Version {version}',
 

@@ -809,7 +809,9 @@ class _LyricsViewState extends State<LyricsView> {
     if (next == _active) return; // rebuild only when the line changes
     setState(() => _active = next);
     if (_follow) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToActive(true));
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _scrollToActive(true),
+      );
     }
   }
 
@@ -819,7 +821,8 @@ class _LyricsViewState extends State<LyricsView> {
     if (ctx == null) {
       // Active line not built yet (far away): jump near it first.
       final pos = _scroll.position;
-      final estimate = (pos.maxScrollExtent + pos.viewportDimension) /
+      final estimate =
+          (pos.maxScrollExtent + pos.viewportDimension) /
           widget.lines.length *
           _active;
       _scroll.jumpTo(
@@ -914,9 +917,7 @@ class _LyricsViewState extends State<LyricsView> {
                             Text(
                               line.translation,
                               style: theme.textTheme.bodyMedium?.copyWith(
-                                color: color.withValues(
-                                  alpha: color.a * 0.8,
-                                ),
+                                color: color.withValues(alpha: color.a * 0.8),
                               ),
                             ),
                         ],

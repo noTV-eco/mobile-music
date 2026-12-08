@@ -90,12 +90,13 @@ class NoemtTheme {
         fontWeight: FontWeight.w600,
       ),
     );
-    final overlay = (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
-        .copyWith(
-          statusBarColor: Colors.transparent,
-          systemNavigationBarColor: Colors.transparent,
-          systemNavigationBarContrastEnforced: false,
-        );
+    final overlay =
+        (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+            .copyWith(
+              statusBarColor: Colors.transparent,
+              systemNavigationBarColor: Colors.transparent,
+              systemNavigationBarContrastEnforced: false,
+            );
     final inputBorder = OutlineInputBorder(
       borderRadius: BorderRadius.circular(Radii.sm),
       borderSide: BorderSide(color: line),
@@ -192,7 +193,9 @@ class NoemtTheme {
         behavior: SnackBarBehavior.floating,
         backgroundColor: inverse,
         contentTextStyle: text.bodyMedium?.copyWith(color: onInverse),
-        actionTextColor: dark ? const Color(0xFFD81E3A) : const Color(0xFFFF7A8C),
+        actionTextColor: dark
+            ? const Color(0xFFD81E3A)
+            : const Color(0xFFFF7A8C),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Radii.sm),
         ),

@@ -825,7 +825,11 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
         Icons.library_music_rounded,
         strings.tr('tab_library'),
       ),
-      (Icons.search_rounded, Icons.saved_search_rounded, strings.tr('tab_search')),
+      (
+        Icons.search_rounded,
+        Icons.saved_search_rounded,
+        strings.tr('tab_search'),
+      ),
       (
         Icons.account_circle_outlined,
         Icons.account_circle_rounded,
