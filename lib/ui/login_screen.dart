@@ -5,6 +5,7 @@ import '../auth/sso_client.dart';
 import '../l10n/app_strings.dart';
 import '../theme.dart';
 import 'brand.dart';
+import 'music_widgets.dart';
 import 'state_views.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -127,17 +128,6 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  Widget _busyLabel(String label, Color spinner) => AnimatedSwitcher(
-    duration: Motion.fast,
-    child: _busy
-        ? SizedBox.square(
-            key: const ValueKey('busy'),
-            dimension: 20,
-            child: CircularProgressIndicator(strokeWidth: 2.4, color: spinner),
-          )
-        : Text(label, key: ValueKey(label)),
-  );
-
   List<Widget> _credentialFields() => [
     TextField(
       key: const ValueKey('email'),
@@ -211,127 +201,220 @@ class _LoginScreenState extends State<LoginScreen> {
     ),
   ];
 
+  Widget _form(ThemeData theme) {
+    final cs = theme.colorScheme;
+    return AnimatedSize(
+      duration: Motion.medium,
+      curve: Motion.curve,
+      alignment: Alignment.topCenter,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AnimatedSwitcher(
+            duration: Motion.medium,
+            switchInCurve: Motion.curve,
+            transitionBuilder: (child, a) => FadeTransition(
+              opacity: a,
+              child: SlideTransition(
+                position: Tween(
+                  begin: const Offset(0.04, 0),
+                  end: Offset.zero,
+                ).animate(a),
+                child: child,
+              ),
+            ),
+            child: Column(
+              key: ValueKey(_needs2fa),
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: _needs2fa
+                  ? _twoFactorFields(theme)
+                  : _credentialFields(),
+            ),
+          ),
+          _ErrorBanner(message: _error),
+          const SizedBox(height: Space.xl),
+          GradientButton(
+            label: s.tr(_needs2fa ? 'verify_2fa' : 'sign_in'),
+            icon: _needs2fa ? Icons.verified_user_rounded : null,
+            busy: _busy,
+            expand: true,
+            onPressed: _busy ? null : _submit,
+          ),
+          const SizedBox(height: Space.sm),
+          if (_needs2fa)
+            TextButton.icon(
+              onPressed: _busy
+                  ? null
+                  : () {
+                      widget.sso.cancel2fa();
+                      setState(() {
+                        _needs2fa = false;
+                        _error = null;
+                      });
+                    },
+              icon: const Icon(Icons.arrow_back_rounded),
+              label: Text(s.tr('back_to_sign_in')),
+            )
+          else ...[
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: cs.onSurfaceVariant),
+              onPressed: _busy
+                  ? null
+                  : () => setState(() {
+                      _showCookie = !_showCookie;
+                      _error = null;
+                    }),
+              child: Text(
+                s.tr(_showCookie ? 'hide_cookie_login' : 'use_cookie_instead'),
+                textAlign: TextAlign.center,
+              ),
+            ),
+            if (_showCookie) ...[
+              const SizedBox(height: Space.sm),
+              TextField(
+                key: const ValueKey('cookie'),
+                controller: _cookie,
+                enabled: !_busy,
+                autocorrect: false,
+                enableSuggestions: false,
+                textInputAction: TextInputAction.go,
+                decoration: InputDecoration(
+                  labelText: s.tr('sso_cookie_label'),
+                  prefixIcon: const Icon(Icons.key_rounded),
+                ),
+                onSubmitted: (_) => _submitCookie(),
+              ),
+              const SizedBox(height: Space.md),
+              OutlinedButton(
+                onPressed: _busy ? null : _submitCookie,
+                child: Text(s.tr('connect')),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _intro(ThemeData theme, {required bool wide}) {
+    final cs = theme.colorScheme;
+    final align = wide ? CrossAxisAlignment.start : CrossAxisAlignment.center;
+    final textAlign = wide ? TextAlign.start : TextAlign.center;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: align,
+      children: [
+        BrandLogo(size: wide ? 112 : 84),
+        SizedBox(height: wide ? Space.xxl : Space.xl),
+        Text(
+          s.tr('login_tagline'),
+          textAlign: textAlign,
+          style:
+              (wide
+                      ? theme.textTheme.displaySmall
+                      : theme.textTheme.headlineMedium)
+                  ?.copyWith(height: 1.1),
+        ),
+        const SizedBox(height: Space.md),
+        Text(
+          s.tr('sign_in_subtitle'),
+          textAlign: textAlign,
+          style: theme.textTheme.bodyLarge?.copyWith(
+            color: cs.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _card(ThemeData theme) {
+    final dark = theme.brightness == Brightness.dark;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: (dark ? Ember.nightRaised : Colors.white).withValues(
+          alpha: dark ? 0.82 : 0.9,
+        ),
+        borderRadius: BorderRadius.circular(Radii.xl),
+        border: Border.all(
+          color: (dark ? Colors.white : Ember.plum).withValues(alpha: 0.08),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: (dark ? Colors.black : Ember.plum).withValues(
+              alpha: dark ? 0.4 : 0.10,
+            ),
+            blurRadius: 40,
+            offset: const Offset(0, 18),
+          ),
+        ],
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          Space.xl,
+          Space.xl,
+          Space.xl,
+          Space.lg,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(s.tr('sign_in_title'), style: theme.textTheme.titleLarge),
+            const SizedBox(height: Space.lg),
+            _form(theme),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final cs = theme.colorScheme;
     return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: const EdgeInsets.symmetric(
-              horizontal: Space.lg,
-              vertical: Space.xl,
-            ),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: AutofillGroup(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Center(child: BrandLogo()),
-                    const SizedBox(height: Space.xl),
-                    Text(
-                      s.tr('sign_in_title'),
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.headlineSmall,
-                    ),
-                    const SizedBox(height: Space.sm),
-                    Text(
-                      s.tr('sign_in_subtitle'),
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: cs.onSurfaceVariant,
+      resizeToAvoidBottomInset: true,
+      body: EmberBackdrop(
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, c) {
+              final wide = c.maxWidth >= 760;
+              final Widget body = wide
+                  ? ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1000),
+                      child: Row(
+                        children: [
+                          Expanded(child: _intro(theme, wide: true)),
+                          const SizedBox(width: Space.xxxl),
+                          SizedBox(width: 420, child: _card(theme)),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: Space.xl),
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(Space.xl),
-                        child: AnimatedSize(
-                          duration: Motion.medium,
-                          curve: Motion.curve,
-                          alignment: Alignment.topCenter,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              ...(_needs2fa
-                                  ? _twoFactorFields(theme)
-                                  : _credentialFields()),
-                              _ErrorBanner(message: _error),
-                              const SizedBox(height: Space.lg),
-                              FilledButton(
-                                onPressed: _busy ? null : _submit,
-                                child: _busyLabel(
-                                  s.tr(_needs2fa ? 'verify_2fa' : 'sign_in'),
-                                  cs.onSurface,
-                                ),
-                              ),
-                              const SizedBox(height: Space.sm),
-                              if (_needs2fa)
-                                TextButton.icon(
-                                  onPressed: _busy
-                                      ? null
-                                      : () {
-                                          widget.sso.cancel2fa();
-                                          setState(() {
-                                            _needs2fa = false;
-                                            _error = null;
-                                          });
-                                        },
-                                  icon: const Icon(Icons.arrow_back_rounded),
-                                  label: Text(s.tr('back_to_sign_in')),
-                                )
-                              else ...[
-                                TextButton(
-                                  onPressed: _busy
-                                      ? null
-                                      : () => setState(() {
-                                          _showCookie = !_showCookie;
-                                          _error = null;
-                                        }),
-                                  child: Text(
-                                    s.tr(
-                                      _showCookie
-                                          ? 'hide_cookie_login'
-                                          : 'use_cookie_instead',
-                                    ),
-                                  ),
-                                ),
-                                if (_showCookie) ...[
-                                  const SizedBox(height: Space.sm),
-                                  TextField(
-                                    key: const ValueKey('cookie'),
-                                    controller: _cookie,
-                                    enabled: !_busy,
-                                    autocorrect: false,
-                                    enableSuggestions: false,
-                                    textInputAction: TextInputAction.go,
-                                    decoration: InputDecoration(
-                                      labelText: s.tr('sso_cookie_label'),
-                                      prefixIcon: const Icon(Icons.key_rounded),
-                                    ),
-                                    onSubmitted: (_) => _submitCookie(),
-                                  ),
-                                  const SizedBox(height: Space.sm),
-                                  OutlinedButton(
-                                    onPressed: _busy ? null : _submitCookie,
-                                    child: Text(s.tr('connect')),
-                                  ),
-                                ],
-                              ],
-                            ],
-                          ),
-                        ),
+                    )
+                  : ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 440),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _intro(theme, wide: false),
+                          const SizedBox(height: Space.xxl),
+                          _card(theme),
+                        ],
                       ),
-                    ),
-                  ],
+                    );
+              return Center(
+                child: SingleChildScrollView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: wide ? Space.xxl : Space.lg,
+                    vertical: Space.xl,
+                  ),
+                  child: AutofillGroup(child: FadeSlideIn(child: body)),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
       ),
