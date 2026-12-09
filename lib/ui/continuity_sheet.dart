@@ -134,7 +134,6 @@ class _ContinuitySheetBodyState extends State<_ContinuitySheetBody> {
                 title: s.tr('household_devices'),
                 message: s.tr('no_devices_online'),
                 actionLabel: s.tr('refresh'),
-                actionIcon: Icons.refresh_rounded,
                 onAction: _load,
                 compact: true,
                 scrollable: false,
@@ -194,9 +193,7 @@ class _ContinuitySheetBodyState extends State<_ContinuitySheetBody> {
                                     shape: BoxShape.circle,
                                     color: dev.online
                                         ? NoemtTheme.success
-                                        : Theme.of(
-                                            context,
-                                          ).colorScheme.outline,
+                                        : Theme.of(context).colorScheme.outline,
                                   ),
                                 ),
                               ],

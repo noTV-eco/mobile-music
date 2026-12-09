@@ -166,7 +166,7 @@ class ArtworkColorBuilder extends StatefulWidget {
     super.key,
     required this.url,
     required this.builder,
-    this.duration = Motion.ambient,
+    this.duration = Motion.slow,
   });
 
   final String url;

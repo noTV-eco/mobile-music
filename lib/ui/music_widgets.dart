@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_strings.dart';
@@ -7,7 +5,7 @@ import '../models/music_models.dart';
 import '../theme.dart';
 import 'artwork_image.dart';
 
-/// Icon used for a track kind (fallback artwork, chips).
+/// Icon used for a track kind (blank covers).
 IconData kindIcon(String kind) => switch (kind) {
   'album' => Icons.album_rounded,
   'playlist' => Icons.queue_music_rounded,
@@ -16,14 +14,14 @@ IconData kindIcon(String kind) => switch (kind) {
   _ => Icons.music_note_rounded,
 };
 
-/// Press feedback: content scales down slightly while touched.
+/// Press feedback: content dips slightly while touched.
 class Pressable extends StatefulWidget {
   const Pressable({
     super.key,
     required this.child,
     this.onTap,
     this.onLongPress,
-    this.scale = 0.96,
+    this.scale = 0.97,
     this.borderRadius,
     this.semanticLabel,
     this.longPressHint,
@@ -56,8 +54,8 @@ class _PressableState extends State<Pressable> {
       onLongPressHint: widget.longPressHint,
       child: AnimatedScale(
         scale: _down ? widget.scale : 1,
-        duration: _down ? const Duration(milliseconds: 90) : Motion.medium,
-        curve: _down ? Curves.easeOut : Curves.easeOutBack,
+        duration: _down ? const Duration(milliseconds: 80) : Motion.fast,
+        curve: Curves.easeOut,
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
@@ -77,81 +75,22 @@ class _PressableState extends State<Pressable> {
   }
 }
 
-/// Staggered entrance: fades and lifts children in, delayed by [index].
-/// Only the first build animates; later rebuilds are static.
-class FadeSlideIn extends StatefulWidget {
-  const FadeSlideIn({
-    super.key,
-    required this.child,
-    this.index = 0,
-    this.axis = Axis.vertical,
-  });
-
-  final Widget child;
-  final int index;
-  final Axis axis;
-
-  @override
-  State<FadeSlideIn> createState() => _FadeSlideInState();
-}
-
-class _FadeSlideInState extends State<FadeSlideIn>
-    with SingleTickerProviderStateMixin {
-  // The stagger delay is folded into the curve (no timers), so tests and
-  // pumpAndSettle see one continuous animation.
-  late final int _delayMs = 35 * widget.index.clamp(0, 8);
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: Duration(milliseconds: Motion.slow.inMilliseconds + _delayMs),
-  )..forward();
-  late final Animation<double> _a = CurvedAnimation(
-    parent: _c,
-    curve: Interval(
-      _delayMs / (Motion.slow.inMilliseconds + _delayMs),
-      1,
-      curve: Motion.emphasized,
-    ),
-  );
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => FadeTransition(
-    opacity: _a,
-    child: SlideTransition(
-      position: Tween(
-        begin: widget.axis == Axis.vertical
-            ? const Offset(0, 0.06)
-            : const Offset(0.08, 0),
-        end: Offset.zero,
-      ).animate(_a),
-      child: widget.child,
-    ),
-  );
-}
-
-/// Shelf / section title with an optional trailing text action.
+/// Section title with an optional trailing text action.
 class SectionHeader extends StatelessWidget {
   const SectionHeader({
     super.key,
     required this.title,
-    this.eyebrow,
     this.actionLabel,
     this.onAction,
     this.padding = const EdgeInsets.fromLTRB(
       Space.lg,
       Space.xl,
-      Space.sm,
-      Space.sm,
+      Space.xs,
+      Space.xs,
     ),
   });
 
   final String title;
-  final String? eyebrow;
   final String? actionLabel;
   final VoidCallback? onAction;
   final EdgeInsets padding;
@@ -159,73 +98,44 @@ class SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final cs = theme.colorScheme;
     return Padding(
       padding: padding,
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Expanded(
             child: Semantics(
               header: true,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (eyebrow != null)
-                    Text(
-                      eyebrow!.toUpperCase(),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: cs.primary,
-                      ),
-                    ),
-                  Text(
-                    title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleLarge,
-                  ),
-                ],
+              child: Text(
+                title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleLarge,
               ),
             ),
           ),
           if (actionLabel != null && onAction != null)
-            TextButton(
-              onPressed: onAction,
-              style: TextButton.styleFrom(
-                foregroundColor: cs.onSurfaceVariant,
-                padding: const EdgeInsets.symmetric(horizontal: Space.md),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(actionLabel!),
-                  const Icon(Icons.chevron_right_rounded, size: 20),
-                ],
-              ),
-            ),
+            TextButton(onPressed: onAction, child: Text(actionLabel!)),
         ],
       ),
     );
   }
 }
 
-/// Large page title used at the top of each tab.
+/// Page title at the top of a tab.
 class LargeTitle extends StatelessWidget {
   const LargeTitle({
     super.key,
     required this.title,
-    this.subtitle,
     this.trailing,
     this.padding = const EdgeInsets.fromLTRB(
       Space.lg,
       Space.lg,
-      Space.sm,
+      Space.xs,
       Space.sm,
     ),
   });
 
   final String title;
-  final String? subtitle;
   final Widget? trailing;
   final EdgeInsets padding;
 
@@ -239,27 +149,11 @@ class LargeTitle extends StatelessWidget {
           Expanded(
             child: Semantics(
               header: true,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (subtitle != null)
-                    Text(
-                      subtitle!.toUpperCase(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.primary,
-                      ),
-                    ),
-                  Text(
-                    title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.headlineLarge?.copyWith(
-                      fontSize: 34,
-                    ),
-                  ),
-                ],
+              child: Text(
+                title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.headlineLarge,
               ),
             ),
           ),
@@ -270,16 +164,8 @@ class LargeTitle extends StatelessWidget {
   }
 }
 
-/// Text label height for cards, following the text scale so large text
-/// never overflows fixed-height shelves.
-double cardLabelExtent(TextScaler scaler) =>
-    Space.md +
-    scaler.scale(14) * 1.45 +
-    Space.xxs +
-    scaler.scale(12) * 1.45 +
-    Space.xs;
-
-/// Artwork card for shelves and grids: big rounded cover, title, subtitle.
+/// A cover in a grid: square artwork, title and artist.
+/// Artists are circles.
 class TrackCard extends StatelessWidget {
   const TrackCard({
     super.key,
@@ -287,32 +173,21 @@ class TrackCard extends StatelessWidget {
     required this.strings,
     required this.onTap,
     required this.onLongPress,
-    this.showKind = true,
   });
   final MusicTrack track;
   final AppStrings strings;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
-  final bool showKind;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final t = track;
-    final kind = t.normalizedKind;
-    final kindLabel = showKind && t.isCollection
-        ? strings.tr('kind_$kind')
-        : '';
-    final subtitle = [
-      if (kindLabel.isNotEmpty) kindLabel,
-      if (t.artist.isNotEmpty && !t.isArtist) t.artist,
-    ].join(' · ');
     final align = t.isArtist ? TextAlign.center : TextAlign.start;
     return Pressable(
       onTap: onTap,
       onLongPress: onLongPress,
       longPressHint: strings.tr('more_options'),
-      borderRadius: BorderRadius.circular(Radii.lg),
       child: Column(
         crossAxisAlignment: t.isArtist
             ? CrossAxisAlignment.center
@@ -321,64 +196,43 @@ class TrackCard extends StatelessWidget {
           AspectRatio(
             aspectRatio: 1,
             child: LayoutBuilder(
-              builder: (context, c) => DecoratedBox(
-                decoration: BoxDecoration(
-                  shape: t.isArtist ? BoxShape.circle : BoxShape.rectangle,
-                  borderRadius: t.isArtist
-                      ? null
-                      : BorderRadius.circular(Radii.lg),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(
-                        alpha: theme.brightness == Brightness.dark
-                            ? 0.28
-                            : 0.10,
-                      ),
-                      blurRadius: 24,
-                      spreadRadius: -4,
-                      offset: const Offset(0, 10),
-                    ),
-                  ],
-                ),
-                child: ArtworkImage(
-                  url: t.sizedArtwork(400),
-                  seed: t.title,
-                  width: c.maxWidth,
-                  height: c.maxWidth,
-                  borderRadius: Radii.lg,
-                  circular: t.isArtist,
-                  fallbackIcon: kindIcon(kind),
-                ),
+              builder: (context, c) => ArtworkImage(
+                url: t.sizedArtwork(400),
+                width: c.maxWidth,
+                height: c.maxWidth,
+                circular: t.isArtist,
+                fallbackIcon: kindIcon(t.normalizedKind),
               ),
             ),
           ),
-          const SizedBox(height: Space.md),
+          const SizedBox(height: Space.sm),
           Text(
             t.title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: align,
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
+            style: theme.textTheme.titleSmall,
           ),
-          const SizedBox(height: Space.xxs),
-          Text(
-            subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: align,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+          if (t.artist.isNotEmpty && !t.isArtist) ...[
+            const SizedBox(height: Space.xxs),
+            Text(
+              t.artist,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: align,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
   }
 }
 
-/// List row for songs: artwork (or track number), titles, duration, menu.
+/// Song row: optional chart rank, cover (or the track number on album
+/// pages), title and artist, duration, menu.
 class TrackRow extends StatelessWidget {
   const TrackRow({
     super.key,
@@ -387,6 +241,7 @@ class TrackRow extends StatelessWidget {
     required this.onTap,
     required this.onMenu,
     this.number,
+    this.rank,
     this.showDuration = true,
     this.subtitle,
   });
@@ -396,10 +251,19 @@ class TrackRow extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onMenu;
 
-  /// When set, a track number replaces the artwork (album tracklists).
+  /// When set, a track number replaces the cover (album tracklists).
   final int? number;
+
+  /// Chart position shown before the cover (charts are a real ranking).
+  final int? rank;
   final bool showDuration;
   final String? subtitle;
+
+  /// Row height for a text scale (lists use it as a fixed extent).
+  static double extent(TextScaler scaler) {
+    final text = scaler.scale(16) * 1.3 + scaler.scale(14) * 1.4 + 2;
+    return (text > 48 ? text : 48) + Space.sm * 2;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -407,10 +271,13 @@ class TrackRow extends StatelessWidget {
     final cs = theme.colorScheme;
     final t = track;
     final sub = subtitle ?? t.artist;
+    final figures = theme.textTheme.bodyMedium?.copyWith(
+      color: cs.onSurfaceVariant,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
     return InkWell(
       onTap: onTap,
       onLongPress: onMenu,
-      borderRadius: BorderRadius.circular(Radii.md),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
           Space.lg,
@@ -420,25 +287,16 @@ class TrackRow extends StatelessWidget {
         ),
         child: Row(
           children: [
+            if (rank != null)
+              SizedBox(width: 28, child: Text('$rank', style: figures)),
             if (number != null)
-              SizedBox(
-                width: 36,
-                child: Text(
-                  '$number',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: cs.onSurfaceVariant,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              )
+              SizedBox(width: 32, child: Text('$number', style: figures))
             else
               ArtworkImage(
                 url: t.sizedArtwork(120),
-                seed: t.title,
-                width: 52,
-                height: 52,
-                borderRadius: Radii.sm,
+                width: 48,
+                height: 48,
+                borderRadius: Radii.thumb,
                 circular: t.isArtist,
                 fallbackIcon: kindIcon(t.normalizedKind),
               ),
@@ -446,6 +304,7 @@ class TrackRow extends StatelessWidget {
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Row(
                     children: [
@@ -454,14 +313,12 @@ class TrackRow extends StatelessWidget {
                           t.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleSmall?.copyWith(
-                            fontSize: 15,
-                          ),
+                          style: theme.textTheme.titleMedium,
                         ),
                       ),
                       if (t.explicit) ...[
-                        const SizedBox(width: Space.xs),
-                        const _ExplicitBadge(),
+                        const SizedBox(width: Space.xs + 2),
+                        const ExplicitMark(),
                       ],
                     ],
                   ),
@@ -470,7 +327,7 @@ class TrackRow extends StatelessWidget {
                       sub,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
+                      style: theme.textTheme.bodyMedium?.copyWith(
                         color: cs.onSurfaceVariant,
                       ),
                     ),
@@ -480,13 +337,7 @@ class TrackRow extends StatelessWidget {
             if (showDuration && t.durationSec > 0)
               Padding(
                 padding: const EdgeInsets.only(left: Space.sm),
-                child: Text(
-                  formatDuration(t.durationSec),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: cs.onSurfaceVariant,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
+                child: Text(formatDuration(t.durationSec), style: figures),
               ),
             IconButton(
               tooltip: strings.tr('more_options'),
@@ -501,24 +352,115 @@ class TrackRow extends StatelessWidget {
   }
 }
 
-class _ExplicitBadge extends StatelessWidget {
-  const _ExplicitBadge();
+/// A larger row for albums, playlists and top results: cover, title,
+/// subtitle (artist by default).
+class RecordRow extends StatelessWidget {
+  const RecordRow({
+    super.key,
+    required this.track,
+    required this.strings,
+    required this.onTap,
+    required this.onMenu,
+    this.coverSize = 72,
+    this.subtitle,
+  });
+
+  final MusicTrack track;
+  final AppStrings strings;
+  final VoidCallback onTap;
+  final VoidCallback onMenu;
+  final double coverSize;
+  final String? subtitle;
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final t = track;
+    final sub = subtitle ?? t.artist;
+    return InkWell(
+      onTap: onTap,
+      onLongPress: onMenu,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          Space.lg,
+          Space.sm,
+          Space.xs,
+          Space.sm,
+        ),
+        child: Row(
+          children: [
+            ArtworkImage(
+              url: t.sizedArtwork(240),
+              width: coverSize,
+              height: coverSize,
+              circular: t.isArtist,
+              fallbackIcon: kindIcon(t.normalizedKind),
+            ),
+            const SizedBox(width: Space.lg),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    t.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (sub.isNotEmpty) ...[
+                    const SizedBox(height: Space.xxs),
+                    Text(
+                      sub,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: strings.tr('more_options'),
+              icon: const Icon(Icons.more_horiz_rounded),
+              color: cs.onSurfaceVariant,
+              onPressed: onMenu,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The "explicit" mark: a small outlined letter.
+class ExplicitMark extends StatelessWidget {
+  const ExplicitMark({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     return ExcludeSemantics(
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+        width: 16,
+        height: 16,
+        alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: cs.onSurfaceVariant.withValues(alpha: 0.22),
+          color: cs.onSurfaceVariant.withValues(alpha: 0.16),
           borderRadius: BorderRadius.circular(3),
         ),
         child: Text(
           'E',
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-            fontSize: 9,
-            letterSpacing: 0,
+          style: theme.textTheme.labelSmall?.copyWith(
+            fontSize: 10,
+            fontWeight: FontWeight.w600,
+            height: 1,
             color: cs.onSurfaceVariant,
           ),
         ),
@@ -527,82 +469,36 @@ class _ExplicitBadge extends StatelessWidget {
   }
 }
 
-/// Horizontal single-choice pills with an animated filled selection.
-class PillSegments<T> extends StatelessWidget {
-  const PillSegments({
+/// Plain text tabs (library kinds, search filters): the selected label is
+/// darker and underlined in the accent.
+class TextTabs<T> extends StatelessWidget {
+  const TextTabs({
     super.key,
     required this.values,
     required this.selected,
     required this.labelOf,
     required this.onSelected,
-    this.iconOf,
-    this.padding = const EdgeInsets.symmetric(horizontal: Space.lg),
+    this.padding = const EdgeInsets.symmetric(horizontal: Space.xs),
   });
 
   final List<T> values;
   final T selected;
   final String Function(T) labelOf;
-  final IconData Function(T)? iconOf;
   final ValueChanged<T> onSelected;
   final EdgeInsets padding;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    final selectedBg = dark ? cs.onSurface : const Color(0xFF2A1A22);
-    final selectedFg = dark ? const Color(0xFF1A0E14) : Colors.white;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       padding: padding,
       child: Row(
         children: [
           for (final v in values)
-            Padding(
-              padding: const EdgeInsets.only(right: Space.sm),
-              child: Semantics(
-                selected: v == selected,
-                button: true,
-                child: Material(
-                  color: v == selected ? selectedBg : cs.surfaceContainerHigh,
-                  shape: const StadiumBorder(),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: v == selected ? null : () => onSelected(v),
-                    child: AnimatedContainer(
-                      duration: Motion.medium,
-                      curve: Motion.curve,
-                      constraints: const BoxConstraints(minHeight: 40),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: Space.lg,
-                        vertical: Space.sm,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (iconOf != null) ...[
-                            Icon(
-                              iconOf!(v),
-                              size: 18,
-                              color: v == selected
-                                  ? selectedFg
-                                  : cs.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: Space.xs + 2),
-                          ],
-                          Text(
-                            labelOf(v),
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              color: v == selected ? selectedFg : cs.onSurface,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            TextTab(
+              label: labelOf(v),
+              selected: v == selected,
+              onTap: v == selected ? null : () => onSelected(v),
             ),
         ],
       ),
@@ -610,66 +506,70 @@ class PillSegments<T> extends StatelessWidget {
   }
 }
 
-/// Frosted surface used for the floating dock and mini player.
-class GlassPanel extends StatelessWidget {
-  const GlassPanel({
+/// One text tab. Shared by [TextTabs] and the navigation bar/column.
+class TextTab extends StatelessWidget {
+  const TextTab({
     super.key,
-    required this.child,
-    this.radius = Radii.xl,
-    this.tint,
-    this.opacity,
-    this.shadow = true,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.ruleOnTop = false,
+    this.fontSize = 15,
   });
 
-  final Widget child;
-  final double radius;
-  final Color? tint;
-  final double? opacity;
-  final bool shadow;
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  /// The bottom bar marks the selection on the edge facing the content.
+  final bool ruleOnTop;
+  final double fontSize;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final base = dark ? Ember.nightHigh : Colors.white;
-    final fill = tint == null
-        ? base.withValues(alpha: opacity ?? (dark ? 0.78 : 0.82))
-        : Color.alphaBlend(
-            tint!.withValues(alpha: dark ? 0.35 : 0.16),
-            base,
-          ).withValues(alpha: opacity ?? (dark ? 0.86 : 0.9));
-    final shape = BorderRadius.circular(radius);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: shape,
-        boxShadow: shadow
-            ? [
-                BoxShadow(
-                  color: (dark ? Colors.black : Ember.plum).withValues(
-                    alpha: dark ? 0.4 : 0.08,
+    final cs = theme.colorScheme;
+    final rule = AnimatedContainer(
+      duration: Motion.fast,
+      height: 2,
+      color: selected ? cs.primary : cs.primary.withValues(alpha: 0),
+    );
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.md),
+            child: IntrinsicWidth(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (ruleOnTop) rule,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: Space.md),
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontSize: fontSize,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                        color: selected ? cs.onSurface : cs.onSurfaceVariant,
+                      ),
+                    ),
                   ),
-                  blurRadius: 30,
-                  spreadRadius: -6,
-                  offset: const Offset(0, 12),
-                ),
-              ]
-            : null,
-      ),
-      child: ClipRRect(
-        borderRadius: shape,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: fill,
-              borderRadius: shape,
-              border: Border.all(
-                color: (dark ? Colors.white : Ember.plum).withValues(
-                  alpha: dark ? 0.08 : 0.06,
-                ),
+                  if (!ruleOnTop) rule,
+                ],
               ),
             ),
-            child: child,
           ),
         ),
       ),
@@ -677,15 +577,15 @@ class GlassPanel extends StatelessWidget {
   }
 }
 
-/// Primary call to action with the brand gradient.
-class GradientButton extends StatelessWidget {
-  const GradientButton({
+/// Primary action button (accent pill). Shows a spinner while [busy] and is
+/// disabled then.
+class PrimaryButton extends StatelessWidget {
+  const PrimaryButton({
     super.key,
     required this.label,
     required this.onPressed,
     this.icon,
     this.busy = false,
-    this.gradient = Ember.gradient,
     this.expand = false,
   });
 
@@ -693,24 +593,22 @@ class GradientButton extends StatelessWidget {
   final IconData? icon;
   final VoidCallback? onPressed;
   final bool busy;
-  final Gradient gradient;
   final bool expand;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final enabled = onPressed != null && !busy;
-    final scaled = MediaQuery.textScalerOf(context).scale(16) * 1.45 + 22;
-    final height = scaled > 54 ? scaled : 54.0;
-    final content = AnimatedSwitcher(
+    final cs = Theme.of(context).colorScheme;
+    final scaled = MediaQuery.textScalerOf(context).scale(15) * 1.2 + 28;
+    final height = scaled > 50 ? scaled : 50.0;
+    final child = AnimatedSwitcher(
       duration: Motion.fast,
       child: busy
-          ? const SizedBox.square(
-              key: ValueKey('busy'),
-              dimension: 22,
+          ? SizedBox.square(
+              key: const ValueKey('busy'),
+              dimension: 20,
               child: CircularProgressIndicator(
-                strokeWidth: 2.4,
-                color: Colors.white,
+                strokeWidth: 2.2,
+                color: cs.onPrimary,
               ),
             )
           : Row(
@@ -718,85 +616,27 @@ class GradientButton extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (icon != null) ...[
-                  Icon(icon, color: Colors.white, size: 22),
+                  Icon(icon, size: 20),
                   const SizedBox(width: Space.sm),
                 ],
-                Flexible(
-                  child: Text(
-                    label,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: Colors.white,
-                      fontSize: 16,
-                    ),
-                  ),
-                ),
+                Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
               ],
             ),
     );
     return Semantics(
-      button: true,
-      enabled: enabled,
       label: busy ? label : null,
-      child: Pressable(
-        onTap: enabled ? onPressed : null,
-        borderRadius: BorderRadius.circular(Radii.pill),
-        child: AnimatedOpacity(
-          duration: Motion.fast,
-          opacity: onPressed == null ? 0.5 : 1,
-          child: Container(
-            height: height,
-            constraints: const BoxConstraints(minWidth: 120),
-            width: expand ? double.infinity : null,
-            padding: const EdgeInsets.symmetric(horizontal: Space.xl),
-            decoration: BoxDecoration(
-              gradient: gradient,
-              borderRadius: BorderRadius.circular(Radii.pill),
-              boxShadow: [
-                BoxShadow(
-                  color: Ember.flame.withValues(alpha: 0.3),
-                  blurRadius: 20,
-                  spreadRadius: -4,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Row(
-              mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [Flexible(child: content)],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Round monogram avatar on the brand gradient.
-class Monogram extends StatelessWidget {
-  const Monogram({super.key, required this.text, this.size = 44});
-  final String text;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final letter = text.trim().isEmpty ? '?' : text.trim()[0].toUpperCase();
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: const BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: Ember.gradient,
-      ),
-      child: Text(
-        letter,
-        style: TextStyle(
-          color: Colors.white,
-          fontWeight: FontWeight.w800,
-          fontSize: size * 0.42,
-          height: 1,
+      child: SizedBox(
+        width: expand ? double.infinity : null,
+        height: height,
+        child: FilledButton(
+          onPressed: busy ? null : onPressed,
+          style: busy
+              ? FilledButton.styleFrom(
+                  disabledBackgroundColor: cs.primary,
+                  disabledForegroundColor: cs.onPrimary,
+                )
+              : null,
+          child: child,
         ),
       ),
     );

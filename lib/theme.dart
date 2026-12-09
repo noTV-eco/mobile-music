@@ -13,231 +13,272 @@ abstract final class Space {
   static const double xxxl = 48;
 }
 
-/// Corner radii. Music artwork is generously rounded; controls are pills.
+/// Corner radii: one modest family. Artists are circles; buttons are pills.
 abstract final class Radii {
-  static const double xs = 8;
-  static const double sm = 12;
-  static const double md = 16;
-  static const double lg = 22;
-  static const double xl = 30;
-  static const double pill = 999;
+  /// Small thumbnails (list rows, mini player).
+  static const double thumb = 6;
+
+  /// Cover art in grids, headers and the player.
+  static const double cover = 8;
+
+  /// Fields, dialogs, menus.
+  static const double control = 10;
+
+  /// Top corners of bottom sheets.
+  static const double sheet = 16;
 }
 
-/// Motion tokens. Keep transitions short and decelerating.
+/// Motion tokens. Motion answers a touch; keep it short.
 abstract final class Motion {
   static const Duration fast = Duration(milliseconds: 150);
   static const Duration medium = Duration(milliseconds: 250);
-  static const Duration slow = Duration(milliseconds: 400);
-  static const Duration ambient = Duration(milliseconds: 700);
+  static const Duration slow = Duration(milliseconds: 350);
   static const Curve curve = Curves.easeOutCubic;
-  static const Curve emphasized = Curves.easeOutQuart;
 }
 
-/// "Ember": the noTV Music palette. Warm coral through flame red to magenta,
-/// on plum-tinted night surfaces (dark) or blush paper (light).
-abstract final class Ember {
-  static const Color coral = Color(0xFFFF7A59);
-  static const Color flame = Color(0xFFFF3D5E);
-  static const Color magenta = Color(0xFFD8308A);
-  static const Color plum = Color(0xFF5B1846);
+/// The noTV Music palette: true neutral greys plus one vermilion accent.
+/// Cover art supplies every other colour.
+abstract final class Palette {
+  static const Color paper = Color(0xFFFAFAFA);
+  static const Color paperDark = Color(0xFF1A1A1A);
+  static const Color raised = Color(0xFFFFFFFF);
+  static const Color raisedDark = Color(0xFF242424);
+  static const Color ink = Color(0xFF161616);
+  static const Color inkDark = Color(0xFFF2F2F2);
+  static const Color grey = Color(0xFF6B6B6B);
+  static const Color greyDark = Color(0xFFA6A6A6);
+  static const Color rule = Color(0xFFE6E6E6);
+  static const Color ruleDark = Color(0xFF333333);
 
-  // Dark surfaces: warm, almost-black plum so artwork colour reads warmer.
-  static const Color night = Color(0xFF110B0F);
-  static const Color nightRaised = Color(0xFF1B1318);
-  static const Color nightHigh = Color(0xFF261A21);
-  static const Color nightHighest = Color(0xFF32222B);
+  /// The accent: primary actions, selection, progress.
+  static const Color vermilion = Color(0xFFD23A1C);
+  static const Color vermilionDark = Color(0xFFFF6B4A);
+}
 
-  // Light surfaces: blush paper with white raised cards.
-  static const Color dawn = Color(0xFFFFF7F4);
-  static const Color dawnRaised = Color(0xFFFFFFFF);
-  static const Color dawnHigh = Color(0xFFFBEAE6);
-  static const Color dawnHighest = Color(0xFFF5DCD7);
+/// A flat ground taken from cover art and the text colour that reads on it
+/// (black or white, at least 4.5:1).
+@immutable
+class SleeveGround {
+  const SleeveGround(this.ground, this.on);
+  final Color ground;
+  final Color on;
 
-  /// Signature brand gradient (buttons, selected nav pill, logo glow).
-  static const LinearGradient gradient = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [coral, flame, magenta],
-    stops: [0, 0.5, 1],
-  );
+  /// True when the text on this ground is white.
+  bool get isDark => on == Colors.white;
+
+  /// Contrast ratio of [on] against [ground].
+  double get contrast => contrastRatio(ground, on);
+
+  @override
+  bool operator ==(Object other) =>
+      other is SleeveGround && other.ground == ground && other.on == on;
+
+  @override
+  int get hashCode => Object.hash(ground, on);
+}
+
+/// WCAG contrast ratio between two opaque colours.
+double contrastRatio(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  final hi = la > lb ? la : lb;
+  final lo = la > lb ? lb : la;
+  return (hi + 0.05) / (lo + 0.05);
 }
 
 class NoemtTheme {
-  /// Brand accent (kept for callers that need a single colour).
-  static const Color accent = Ember.flame;
-
   /// Semantic status colours (online / live, paused / warning).
-  static const Color success = Color(0xFF2FB36B);
-  static const Color warning = Color(0xFFE59A1A);
+  static const Color success = Color(0xFF1F7A4A);
+  static const Color warning = Color(0xFFA35F00);
 
   /// Minimum interactive size (Material guideline).
   static const double minTap = 48;
 
-  static final ThemeData _light = _build(Brightness.light);
-  static final ThemeData _dark = _build(Brightness.dark);
+  static final ThemeData _light = _build(_lightScheme);
+  static final ThemeData _dark = _build(_darkScheme);
   static ThemeData light() => _light;
   static ThemeData dark() => _dark;
 
-  static final Map<int, ThemeData> _playerCache = {};
+  /// Raised surface (mini player, sheets): white on light, a lighter grey
+  /// than the page on dark.
+  static Color raised(Brightness b) =>
+      b == Brightness.dark ? Palette.raisedDark : Palette.raised;
 
-  /// Immersive dark theme for the now-playing view, keyed to the artwork's
-  /// dominant colour so controls pick up the cover's hue.
-  static ThemeData player(Color? tint) {
-    final key = tint?.toARGB32() ?? 0;
-    final cached = _playerCache[key];
+  /// Accent for a brightness (vermilion, lighter in dark mode).
+  static Color accent(Brightness b) =>
+      b == Brightness.dark ? Palette.vermilionDark : Palette.vermilion;
+
+  /// Minimum lightness distance between the artwork colour and its ground.
+  static const double minArtworkOffset = 0.07;
+
+  /// Turns an artwork colour into a flat ground whose text (black or white)
+  /// reaches at least 4.5:1. Very saturated colours are toned down slightly
+  /// and lightness is nudged away from the text colour only as far as
+  /// contrast needs. Without artwork, a neutral grey ground is returned.
+  static SleeveGround sleeveGround(Color? art) {
+    if (art == null || art.a < 0.5) {
+      return const SleeveGround(Color(0xFF2B2B2B), Colors.white);
+    }
+    var hsl = HSLColor.fromColor(art.withValues(alpha: 1));
+    if (hsl.saturation > 0.75) hsl = hsl.withSaturation(0.75);
+    var c = hsl.toColor();
+    final white = contrastRatio(c, Colors.white);
+    final black = contrastRatio(c, Colors.black);
+    final on = white >= black ? Colors.white : Colors.black;
+    // Step away from the text colour until the text reads (4.5:1) and the
+    // ground sits at least a little apart from the artwork, so the cover's
+    // edge stays visible when its background is the dominant colour.
+    final start = hsl.lightness;
+    final step = on == Colors.white ? -0.015 : 0.015;
+    var guard = 0;
+    while ((contrastRatio(c, on) < 4.5 ||
+            (hsl.lightness - start).abs() < minArtworkOffset) &&
+        guard++ < 70) {
+      hsl = hsl.withLightness((hsl.lightness + step).clamp(0.0, 1.0));
+      c = hsl.toColor();
+      if (hsl.lightness == 0 || hsl.lightness == 1) break;
+    }
+    return SleeveGround(c, on);
+  }
+
+  static final Map<int, ThemeData> _groundCache = {};
+
+  /// Theme for the now-playing screen on its flat artwork ground: text,
+  /// icons and controls use the ground's text colour.
+  static ThemeData onGround(SleeveGround g) {
+    final key = g.ground.toARGB32();
+    final cached = _groundCache[key];
     if (cached != null) return cached;
-    final accent = tint == null ? null : playerAccent(tint);
-    final theme = _build(Brightness.dark, accent: accent, transparent: true);
-    if (_playerCache.length > 24) _playerCache.clear();
-    return _playerCache[key] = theme;
-  }
-
-  /// A bright, saturated version of [c] that stays legible on dark backdrops.
-  static Color playerAccent(Color c) {
-    final hsl = HSLColor.fromColor(c);
-    if (hsl.saturation < 0.18) return const Color(0xFFFF8A73);
-    return hsl
-        .withSaturation(hsl.saturation.clamp(0.55, 0.9))
-        .withLightness(0.72)
-        .toColor();
-  }
-
-  /// Deep backdrop colour derived from artwork (used behind the player).
-  static Color backdropFrom(Color? c, {double lightness = 0.2}) {
-    if (c == null) return Color.lerp(Ember.plum, Ember.night, 0.35)!;
-    final hsl = HSLColor.fromColor(c);
-    return hsl
-        .withSaturation((hsl.saturation * 0.85).clamp(0.0, 0.7))
-        .withLightness(lightness)
-        .toColor();
-  }
-
-  /// Soft wash colour for light/dark page headers derived from artwork.
-  static Color washFrom(Color? c, Brightness b) {
-    final base = c ?? Ember.flame;
-    final hsl = HSLColor.fromColor(base);
-    final sat = hsl.saturation < 0.15 ? hsl.saturation : 0.65;
-    return hsl
-        .withSaturation(sat)
-        .withLightness(b == Brightness.dark ? 0.32 : 0.82)
-        .toColor();
-  }
-
-  static ThemeData _build(
-    Brightness brightness, {
-    Color? accent,
-    bool transparent = false,
-  }) {
-    final dark = brightness == Brightness.dark;
-    final bg = transparent
-        ? Colors.transparent
-        : (dark ? Ember.night : Ember.dawn);
-    final raised = dark ? Ember.nightRaised : Ember.dawnRaised;
-    final high = dark ? Ember.nightHigh : Ember.dawnHigh;
-    final highest = dark ? Ember.nightHighest : Ember.dawnHighest;
-    final onSurface = dark ? const Color(0xFFF7EEF1) : const Color(0xFF22141B);
-    final onVariant = dark ? const Color(0xFFC2AFB8) : const Color(0xFF6E5560);
-    final line = dark ? const Color(0x24FFFFFF) : const Color(0x1F5B1846);
-    final primary =
-        accent ?? (dark ? const Color(0xFFFF6B7F) : const Color(0xFFD42450));
-    final inverse = dark ? const Color(0xFFF7EEF1) : const Color(0xFF2A1A22);
-    final onInverse = dark ? const Color(0xFF22141B) : Colors.white;
-
-    final scheme = ColorScheme.fromSeed(
-      seedColor: Ember.flame,
-      brightness: brightness,
-      primary: primary,
-      onPrimary: dark && accent != null
-          ? const Color(0xFF1A0E14)
-          : Colors.white,
-      secondary: dark ? const Color(0xFFFF9A7F) : const Color(0xFFC2452D),
-      tertiary: dark ? const Color(0xFFF07AC0) : const Color(0xFFB0236F),
-      surface: raised,
-      onSurface: onSurface,
-      onSurfaceVariant: onVariant,
-      surfaceContainerLowest: dark ? const Color(0xFF0B070A) : Colors.white,
-      surfaceContainerLow: dark
-          ? const Color(0xFF160F13)
-          : const Color(0xFFFFFBFA),
-      surfaceContainer: raised,
-      surfaceContainerHigh: high,
-      surfaceContainerHighest: highest,
-      outline: onVariant.withValues(alpha: 0.6),
-      outlineVariant: line,
-      inverseSurface: inverse,
-      onInverseSurface: onInverse,
-      primaryContainer: Color.alphaBlend(
-        primary.withValues(alpha: dark ? 0.24 : 0.14),
-        raised,
-      ),
-      onPrimaryContainer: dark
-          ? const Color(0xFFFFD9DF)
-          : const Color(0xFF6A0E2A),
-      secondaryContainer: Color.alphaBlend(
-        primary.withValues(alpha: dark ? 0.20 : 0.12),
-        high,
-      ),
-      onSecondaryContainer: onSurface,
+    final dark = g.isDark;
+    final on = g.on;
+    final quiet = Color.alphaBlend(on.withValues(alpha: 0.10), g.ground);
+    final scheme = ColorScheme(
+      brightness: dark ? Brightness.dark : Brightness.light,
+      primary: on,
+      onPrimary: g.ground,
+      primaryContainer: quiet,
+      onPrimaryContainer: on,
+      secondary: on,
+      onSecondary: g.ground,
+      error: dark ? const Color(0xFFFFB4AB) : const Color(0xFF8C1D18),
+      onError: dark ? Colors.black : Colors.white,
+      surface: g.ground,
+      onSurface: on,
+      onSurfaceVariant: on,
+      surfaceContainerLowest: g.ground,
+      surfaceContainerLow: quiet,
+      surfaceContainer: quiet,
+      surfaceContainerHigh: quiet,
+      surfaceContainerHighest: quiet,
+      outline: on,
+      outlineVariant: on.withValues(alpha: 0.25),
+      inverseSurface: on,
+      onInverseSurface: g.ground,
+      inversePrimary: g.ground,
+      surfaceTint: Colors.transparent,
     );
+    if (_groundCache.length > 24) _groundCache.clear();
+    return _groundCache[key] = _build(scheme, raisedOverride: quiet);
+  }
 
+  static const ColorScheme _lightScheme = ColorScheme(
+    brightness: Brightness.light,
+    primary: Palette.vermilion,
+    onPrimary: Colors.white,
+    primaryContainer: Color(0xFFFBE3DC),
+    onPrimaryContainer: Color(0xFF6E1606),
+    secondary: Palette.grey,
+    onSecondary: Colors.white,
+    secondaryContainer: Color(0xFFEDEDED),
+    onSecondaryContainer: Palette.ink,
+    error: Color(0xFFB3261E),
+    onError: Colors.white,
+    errorContainer: Color(0xFFF9DEDC),
+    onErrorContainer: Color(0xFF410E0B),
+    surface: Palette.paper,
+    onSurface: Palette.ink,
+    onSurfaceVariant: Palette.grey,
+    surfaceContainerLowest: Palette.raised,
+    surfaceContainerLow: Color(0xFFF5F5F5),
+    surfaceContainer: Color(0xFFF0F0F0),
+    surfaceContainerHigh: Color(0xFFEBEBEB),
+    surfaceContainerHighest: Color(0xFFE4E4E4),
+    outline: Color(0xFFBDBDBD),
+    outlineVariant: Palette.rule,
+    inverseSurface: Color(0xFF2A2A2A),
+    onInverseSurface: Palette.inkDark,
+    inversePrimary: Palette.vermilionDark,
+    surfaceTint: Colors.transparent,
+  );
+
+  static const ColorScheme _darkScheme = ColorScheme(
+    brightness: Brightness.dark,
+    primary: Palette.vermilionDark,
+    onPrimary: Palette.paperDark,
+    primaryContainer: Color(0xFF4A1C12),
+    onPrimaryContainer: Color(0xFFFFDBD1),
+    secondary: Palette.greyDark,
+    onSecondary: Palette.paperDark,
+    secondaryContainer: Color(0xFF2E2E2E),
+    onSecondaryContainer: Palette.inkDark,
+    error: Color(0xFFF2B8B5),
+    onError: Color(0xFF601410),
+    errorContainer: Color(0xFF8C1D18),
+    onErrorContainer: Color(0xFFF9DEDC),
+    surface: Palette.paperDark,
+    onSurface: Palette.inkDark,
+    onSurfaceVariant: Palette.greyDark,
+    surfaceContainerLowest: Color(0xFF141414),
+    surfaceContainerLow: Color(0xFF202020),
+    surfaceContainer: Palette.raisedDark,
+    surfaceContainerHigh: Color(0xFF2B2B2B),
+    surfaceContainerHighest: Color(0xFF333333),
+    outline: Color(0xFF5C5C5C),
+    outlineVariant: Palette.ruleDark,
+    inverseSurface: Palette.inkDark,
+    onInverseSurface: Palette.paperDark,
+    inversePrimary: Palette.vermilion,
+    surfaceTint: Colors.transparent,
+  );
+
+  /// Modest scale on the platform font: 12 / 14 / 16 / 20 / 28,
+  /// weights 400 / 500 / 600, no tracking.
+  static TextTheme _text(TextTheme t, Color ink) {
+    TextStyle? s(TextStyle? b, double size, FontWeight w, double h) =>
+        b?.copyWith(fontSize: size, fontWeight: w, height: h, letterSpacing: 0);
+    return t
+        .copyWith(
+          displaySmall: s(t.displaySmall, 34, FontWeight.w600, 1.15),
+          headlineLarge: s(t.headlineLarge, 28, FontWeight.w600, 1.2),
+          headlineMedium: s(t.headlineMedium, 24, FontWeight.w600, 1.2),
+          headlineSmall: s(t.headlineSmall, 22, FontWeight.w600, 1.25),
+          titleLarge: s(t.titleLarge, 20, FontWeight.w600, 1.25),
+          titleMedium: s(t.titleMedium, 16, FontWeight.w500, 1.3),
+          titleSmall: s(t.titleSmall, 14, FontWeight.w500, 1.3),
+          bodyLarge: s(t.bodyLarge, 16, FontWeight.w400, 1.4),
+          bodyMedium: s(t.bodyMedium, 14, FontWeight.w400, 1.4),
+          bodySmall: s(t.bodySmall, 12, FontWeight.w400, 1.35),
+          labelLarge: s(t.labelLarge, 14, FontWeight.w600, 1.2),
+          labelMedium: s(t.labelMedium, 12, FontWeight.w500, 1.2),
+          labelSmall: s(t.labelSmall, 11, FontWeight.w500, 1.2),
+        )
+        .apply(bodyColor: ink, displayColor: ink);
+  }
+
+  static ThemeData _build(ColorScheme cs, {Color? raisedOverride}) {
+    final dark = cs.brightness == Brightness.dark;
+    final raised =
+        raisedOverride ?? (dark ? Palette.raisedDark : Palette.raised);
     final base = ThemeData(
       useMaterial3: true,
-      brightness: brightness,
-      colorScheme: scheme,
-      scaffoldBackgroundColor: bg,
-      canvasColor: dark ? Ember.night : Ember.dawn,
+      brightness: cs.brightness,
+      colorScheme: cs,
+      scaffoldBackgroundColor: cs.surface,
+      canvasColor: cs.surface,
       materialTapTargetSize: MaterialTapTargetSize.padded,
       visualDensity: VisualDensity.standard,
     );
-
-    // Type: tight, heavy display sizes for titles; calm body text.
-    final t = base.textTheme;
-    final text = t
-        .copyWith(
-          displaySmall: t.displaySmall?.copyWith(
-            fontWeight: FontWeight.w800,
-            letterSpacing: -1.2,
-            height: 1.1,
-          ),
-          headlineLarge: t.headlineLarge?.copyWith(
-            fontWeight: FontWeight.w800,
-            letterSpacing: -1.0,
-            height: 1.12,
-          ),
-          headlineMedium: t.headlineMedium?.copyWith(
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.8,
-            height: 1.15,
-          ),
-          headlineSmall: t.headlineSmall?.copyWith(
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.5,
-            height: 1.2,
-          ),
-          titleLarge: t.titleLarge?.copyWith(
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.4,
-          ),
-          titleMedium: t.titleMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.1,
-          ),
-          titleSmall: t.titleSmall?.copyWith(
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0,
-          ),
-          bodyMedium: t.bodyMedium?.copyWith(height: 1.4),
-          labelLarge: t.labelLarge?.copyWith(
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0.1,
-          ),
-          labelSmall: t.labelSmall?.copyWith(
-            fontWeight: FontWeight.w700,
-            letterSpacing: 1.1,
-          ),
-        )
-        .apply(bodyColor: onSurface, displayColor: onSurface);
-
+    final text = _text(base.textTheme, cs.onSurface);
     final overlay =
         (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
             .copyWith(
@@ -245,24 +286,22 @@ class NoemtTheme {
               systemNavigationBarColor: Colors.transparent,
               systemNavigationBarContrastEnforced: false,
             );
-    final inputBorder = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(Radii.md),
-      borderSide: BorderSide.none,
+    final field = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(Radii.control),
+      borderSide: BorderSide(color: cs.outlineVariant),
     );
-    final pillShape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(Radii.pill),
-    );
+    const pill = StadiumBorder();
 
     return base.copyWith(
       textTheme: text,
       appBarTheme: AppBarTheme(
-        backgroundColor: bg,
+        backgroundColor: cs.surface,
         surfaceTintColor: Colors.transparent,
-        foregroundColor: onSurface,
+        foregroundColor: cs.onSurface,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
-        titleTextStyle: text.titleLarge?.copyWith(color: onSurface),
+        titleTextStyle: text.titleLarge,
         systemOverlayStyle: overlay,
       ),
       cardTheme: CardThemeData(
@@ -271,170 +310,192 @@ class NoemtTheme {
         margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Radii.lg),
+          borderRadius: BorderRadius.circular(Radii.control),
+          side: BorderSide(color: cs.outlineVariant),
         ),
       ),
       listTileTheme: ListTileThemeData(
         contentPadding: const EdgeInsets.symmetric(horizontal: Space.lg),
-        iconColor: onVariant,
-        selectedColor: primary,
-        selectedTileColor: primary.withValues(alpha: 0.10),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Radii.md),
+        iconColor: cs.onSurfaceVariant,
+        textColor: cs.onSurface,
+        selectedColor: cs.primary,
+        selectedTileColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(),
+        titleTextStyle: text.titleMedium,
+        subtitleTextStyle: text.bodyMedium?.copyWith(
+          color: cs.onSurfaceVariant,
         ),
-        titleTextStyle: text.titleSmall?.copyWith(
-          color: onSurface,
-          fontSize: 15,
-        ),
-        subtitleTextStyle: text.bodySmall?.copyWith(color: onVariant),
       ),
-      dividerTheme: DividerThemeData(color: line, thickness: 1, space: 1),
-      iconTheme: IconThemeData(color: onSurface),
+      dividerTheme: DividerThemeData(
+        color: cs.outlineVariant,
+        thickness: 1,
+        space: 1,
+      ),
+      iconTheme: IconThemeData(color: cs.onSurface, size: 24),
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: raised,
         surfaceTintColor: Colors.transparent,
         modalBackgroundColor: raised,
+        elevation: 1,
+        modalElevation: 1,
         showDragHandle: true,
-        dragHandleColor: onVariant.withValues(alpha: 0.35),
-        dragHandleSize: const Size(40, 5),
+        dragHandleColor: cs.outline,
+        dragHandleSize: const Size(36, 4),
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(Radii.xl)),
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(Radii.sheet),
+          ),
         ),
         clipBehavior: Clip.antiAlias,
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: raised,
         surfaceTintColor: Colors.transparent,
+        elevation: 1,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Radii.xl),
+          borderRadius: BorderRadius.circular(Radii.sheet),
         ),
-        titleTextStyle: text.headlineSmall?.copyWith(
-          color: onSurface,
-          fontSize: 22,
+        titleTextStyle: text.titleLarge,
+        contentTextStyle: text.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: raised,
+        surfaceTintColor: Colors.transparent,
+        elevation: 2,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Radii.control),
         ),
+        textStyle: text.bodyLarge,
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: inverse,
-        contentTextStyle: text.bodyMedium?.copyWith(
-          color: onInverse,
-          fontWeight: FontWeight.w600,
-        ),
-        actionTextColor: dark
-            ? const Color(0xFFD42450)
-            : const Color(0xFFFF8FA0),
+        backgroundColor: cs.inverseSurface,
+        contentTextStyle: text.bodyMedium?.copyWith(color: cs.onInverseSurface),
+        actionTextColor: cs.inversePrimary,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Radii.md),
+          borderRadius: BorderRadius.circular(Radii.control),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: dark ? Ember.nightHigh : Colors.white,
-        hintStyle: text.bodyLarge?.copyWith(color: onVariant),
-        prefixIconColor: onVariant,
-        suffixIconColor: onVariant,
+        fillColor: raised,
+        labelStyle: text.bodyLarge?.copyWith(color: cs.onSurfaceVariant),
+        floatingLabelStyle: text.bodyMedium?.copyWith(color: cs.primary),
+        hintStyle: text.bodyLarge?.copyWith(color: cs.onSurfaceVariant),
+        prefixIconColor: cs.onSurfaceVariant,
+        suffixIconColor: cs.onSurfaceVariant,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: Space.lg,
-          vertical: Space.lg,
+          vertical: Space.md + 2,
         ),
-        border: inputBorder,
-        enabledBorder: inputBorder.copyWith(
-          borderSide: BorderSide(color: line),
+        border: field,
+        enabledBorder: field,
+        disabledBorder: field,
+        focusedBorder: field.copyWith(
+          borderSide: BorderSide(color: cs.primary, width: 1.5),
         ),
-        disabledBorder: inputBorder,
-        focusedBorder: inputBorder.copyWith(
-          borderSide: BorderSide(color: primary, width: 2),
-        ),
-        errorBorder: inputBorder.copyWith(
-          borderSide: BorderSide(color: scheme.error),
-        ),
-        focusedErrorBorder: inputBorder.copyWith(
-          borderSide: BorderSide(color: scheme.error, width: 2),
+        errorBorder: field.copyWith(borderSide: BorderSide(color: cs.error)),
+        focusedErrorBorder: field.copyWith(
+          borderSide: BorderSide(color: cs.error, width: 1.5),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(64, 52),
+          backgroundColor: cs.primary,
+          foregroundColor: cs.onPrimary,
+          disabledBackgroundColor: cs.onSurface.withValues(alpha: 0.12),
+          disabledForegroundColor: cs.onSurface.withValues(alpha: 0.4),
+          minimumSize: const Size(64, 48),
           padding: const EdgeInsets.symmetric(horizontal: Space.xl),
           textStyle: text.labelLarge?.copyWith(fontSize: 15),
-          shape: pillShape,
+          elevation: 0,
+          shape: pill,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(64, minTap),
-          padding: const EdgeInsets.symmetric(horizontal: Space.lg),
-          foregroundColor: onSurface,
-          side: BorderSide(color: onVariant.withValues(alpha: 0.35)),
-          textStyle: text.labelLarge,
-          shape: pillShape,
+          minimumSize: const Size(64, 48),
+          padding: const EdgeInsets.symmetric(horizontal: Space.xl),
+          foregroundColor: cs.onSurface,
+          side: BorderSide(color: cs.outline),
+          textStyle: text.labelLarge?.copyWith(fontSize: 15),
+          shape: pill,
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
+          foregroundColor: cs.primary,
           minimumSize: const Size(48, minTap),
+          padding: const EdgeInsets.symmetric(horizontal: Space.md),
           textStyle: text.labelLarge,
-          shape: pillShape,
+          shape: pill,
         ),
       ),
-      chipTheme: base.chipTheme.copyWith(
-        shape: pillShape,
-        side: BorderSide.none,
-        backgroundColor: high,
-        selectedColor: primary,
-        secondarySelectedColor: primary,
-        checkmarkColor: scheme.onPrimary,
-        labelStyle: text.labelLarge?.copyWith(color: onSurface),
-        secondaryLabelStyle: text.labelLarge?.copyWith(color: scheme.onPrimary),
+      chipTheme: ChipThemeData(
+        shape: pill,
+        side: BorderSide(color: cs.outlineVariant),
+        backgroundColor: raised,
+        selectedColor: cs.primary,
+        secondarySelectedColor: cs.primary,
+        checkmarkColor: cs.onPrimary,
+        labelStyle: text.labelMedium?.copyWith(color: cs.onSurface),
+        secondaryLabelStyle: text.labelMedium?.copyWith(color: cs.onPrimary),
       ),
       switchTheme: SwitchThemeData(
         trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
-        thumbColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? Colors.white : onVariant,
-        ),
+        thumbColor: const WidgetStatePropertyAll(Colors.white),
         trackColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? primary : highest,
+          (s) => s.contains(WidgetState.selected)
+              ? cs.primary
+              : cs.surfaceContainerHighest,
         ),
       ),
       sliderTheme: SliderThemeData(
-        trackHeight: 6,
-        activeTrackColor: dark ? Colors.white : primary,
-        inactiveTrackColor: onSurface.withValues(alpha: 0.16),
-        thumbColor: dark ? Colors.white : primary,
-        overlayColor: primary.withValues(alpha: 0.14),
-        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-        overlayShape: const RoundSliderOverlayShape(overlayRadius: 22),
+        trackHeight: 4,
+        activeTrackColor: cs.primary,
+        inactiveTrackColor: cs.onSurface.withValues(alpha: 0.18),
+        thumbColor: cs.primary,
+        overlayColor: cs.primary.withValues(alpha: 0.12),
+        thumbShape: const RoundSliderThumbShape(
+          enabledThumbRadius: 7,
+          elevation: 0,
+          pressedElevation: 0,
+        ),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 20),
+        trackShape: const RoundedRectSliderTrackShape(),
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
-        color: primary,
-        linearTrackColor: onSurface.withValues(alpha: 0.1),
+        color: cs.primary,
+        linearTrackColor: cs.onSurface.withValues(alpha: 0.1),
+        circularTrackColor: Colors.transparent,
+        linearMinHeight: 2,
       ),
       tabBarTheme: TabBarThemeData(
-        labelColor: dark ? const Color(0xFF1A0E14) : Colors.white,
-        unselectedLabelColor: onVariant,
-        indicatorSize: TabBarIndicatorSize.tab,
-        indicator: BoxDecoration(
-          color: dark ? onSurface : const Color(0xFF2A1A22),
-          borderRadius: BorderRadius.circular(Radii.pill),
+        labelColor: cs.onSurface,
+        unselectedLabelColor: cs.onSurfaceVariant,
+        indicatorSize: TabBarIndicatorSize.label,
+        indicator: UnderlineTabIndicator(
+          borderSide: BorderSide(color: cs.primary, width: 2),
         ),
         dividerColor: Colors.transparent,
-        splashBorderRadius: BorderRadius.circular(Radii.pill),
-        labelStyle: text.labelLarge,
-        unselectedLabelStyle: text.labelLarge?.copyWith(
+        tabAlignment: TabAlignment.start,
+        labelPadding: const EdgeInsets.symmetric(horizontal: Space.md),
+        labelStyle: text.titleSmall?.copyWith(
+          fontSize: 15,
           fontWeight: FontWeight.w600,
         ),
+        unselectedLabelStyle: text.titleSmall?.copyWith(fontSize: 15),
       ),
       tooltipTheme: TooltipThemeData(
         waitDuration: const Duration(milliseconds: 400),
         decoration: BoxDecoration(
-          color: inverse,
-          borderRadius: BorderRadius.circular(Radii.xs),
+          color: cs.inverseSurface,
+          borderRadius: BorderRadius.circular(Radii.thumb),
         ),
-        textStyle: text.bodySmall?.copyWith(color: onInverse),
+        textStyle: text.bodySmall?.copyWith(color: cs.onInverseSurface),
       ),
       // Android: predictive back (peek at the previous screen while swiping).
-      // Other platforms keep their framework defaults.
       pageTransitionsTheme: PageTransitionsTheme(
         builders: {
           ...const PageTransitionsTheme().builders,

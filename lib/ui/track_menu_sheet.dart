@@ -122,7 +122,7 @@ class _TrackMenuSheetState extends State<_TrackMenuSheet> {
                     url: t.sizedArtwork(120),
                     width: 56,
                     height: 56,
-                    borderRadius: Radii.sm,
+                    borderRadius: Radii.thumb,
                     circular: t.isArtist,
                   ),
                   const SizedBox(width: Space.md),
@@ -143,9 +143,9 @@ class _TrackMenuSheetState extends State<_TrackMenuSheet> {
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.bodyMedium
                                 ?.copyWith(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
                                 ),
                           ),
                       ],
@@ -262,7 +262,7 @@ class _TrackMenuSheetState extends State<_TrackMenuSheet> {
                                 url: p.sizedArtwork(96),
                                 width: 44,
                                 height: 44,
-                                borderRadius: Radii.xs,
+                                borderRadius: Radii.thumb,
                               ),
                               title: Text(
                                 p.title,

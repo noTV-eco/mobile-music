@@ -12,6 +12,7 @@ import 'package:noemt_music/auth/sso_client.dart';
 import 'package:noemt_music/l10n/app_strings.dart';
 import 'package:noemt_music/models/music_models.dart';
 import 'package:noemt_music/theme.dart';
+import 'package:noemt_music/ui/brand.dart';
 import 'package:noemt_music/ui/collection_screen.dart';
 import 'package:noemt_music/ui/home_shell.dart';
 import 'package:noemt_music/ui/login_screen.dart';
@@ -163,11 +164,11 @@ void main() {
         textScale: 2,
       ),
     );
-    expect(find.byType(Image), findsOneWidget, reason: 'brand logo');
-    expect(find.text(en.tr('sign_in_title')), findsOneWidget);
+    expect(find.byType(BrandLogo), findsOneWidget);
+    expect(find.text(en.tr('app_name')), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    final signIn = find.widgetWithText(GradientButton, en.tr('sign_in'));
+    final signIn = find.widgetWithText(PrimaryButton, en.tr('sign_in'));
     await tester.ensureVisible(signIn);
     await tester.tap(signIn);
     await tester.pumpAndSettle();
@@ -180,7 +181,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(en.tr('login_failed')), findsOneWidget);
     expect(find.textContaining('bad creds raw'), findsNothing);
-    final button = tester.widget<GradientButton>(find.byType(GradientButton));
+    final button = tester.widget<PrimaryButton>(find.byType(PrimaryButton));
     expect(button.onPressed, isNotNull);
     expect(button.busy, isFalse);
     expect(tester.takeException(), isNull);
@@ -268,7 +269,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip(en.tr('tab_account')).first);
+    await tester.tap(find.text(en.tr('tab_account')).hitTestable().first);
     await tester.pumpAndSettle();
     await tester.tap(find.text(en.tr('sign_out')));
     await tester.pumpAndSettle();
@@ -378,7 +379,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('One'), findsOneWidget);
     expect(find.text('1:01'), findsOneWidget);
-    expect(find.text(en.tr('play_all')), findsOneWidget);
+    expect(find.text(en.tr('play_album')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

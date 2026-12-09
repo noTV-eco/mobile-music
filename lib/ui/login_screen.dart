@@ -138,10 +138,7 @@ class _LoginScreenState extends State<LoginScreen> {
       autocorrect: false,
       enableSuggestions: false,
       autofillHints: const [AutofillHints.email, AutofillHints.username],
-      decoration: InputDecoration(
-        labelText: s.tr('email'),
-        prefixIcon: const Icon(Icons.alternate_email_rounded),
-      ),
+      decoration: InputDecoration(labelText: s.tr('email')),
       onSubmitted: (_) => _passwordFocus.requestFocus(),
     ),
     const SizedBox(height: Space.md),
@@ -157,7 +154,6 @@ class _LoginScreenState extends State<LoginScreen> {
       autofillHints: const [AutofillHints.password],
       decoration: InputDecoration(
         labelText: s.tr('password'),
-        prefixIcon: const Icon(Icons.lock_outline_rounded),
         suffixIcon: IconButton(
           tooltip: s.tr(_obscurePassword ? 'show_password' : 'hide_password'),
           icon: Icon(
@@ -192,11 +188,8 @@ class _LoginScreenState extends State<LoginScreen> {
       autocorrect: false,
       enableSuggestions: false,
       autofillHints: const [AutofillHints.oneTimeCode],
-      style: theme.textTheme.titleLarge?.copyWith(letterSpacing: 4),
-      decoration: InputDecoration(
-        labelText: s.tr('totp_code'),
-        prefixIcon: const Icon(Icons.pin_outlined),
-      ),
+      style: theme.textTheme.titleLarge,
+      decoration: InputDecoration(labelText: s.tr('totp_code')),
       onSubmitted: (_) => _submit(),
     ),
   ];
@@ -214,16 +207,8 @@ class _LoginScreenState extends State<LoginScreen> {
           AnimatedSwitcher(
             duration: Motion.medium,
             switchInCurve: Motion.curve,
-            transitionBuilder: (child, a) => FadeTransition(
-              opacity: a,
-              child: SlideTransition(
-                position: Tween(
-                  begin: const Offset(0.04, 0),
-                  end: Offset.zero,
-                ).animate(a),
-                child: child,
-              ),
-            ),
+            transitionBuilder: (child, a) =>
+                FadeTransition(opacity: a, child: child),
             child: Column(
               key: ValueKey(_needs2fa),
               mainAxisSize: MainAxisSize.min,
@@ -235,9 +220,8 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           _ErrorBanner(message: _error),
           const SizedBox(height: Space.xl),
-          GradientButton(
+          PrimaryButton(
             label: s.tr(_needs2fa ? 'verify_2fa' : 'sign_in'),
-            icon: _needs2fa ? Icons.verified_user_rounded : null,
             busy: _busy,
             expand: true,
             onPressed: _busy ? null : _submit,
@@ -254,12 +238,13 @@ class _LoginScreenState extends State<LoginScreen> {
                         _error = null;
                       });
                     },
-              icon: const Icon(Icons.arrow_back_rounded),
+              icon: const Icon(Icons.arrow_back_rounded, size: 20),
               label: Text(s.tr('back_to_sign_in')),
             )
           else ...[
             TextButton(
               style: TextButton.styleFrom(foregroundColor: cs.onSurfaceVariant),
+
               onPressed: _busy
                   ? null
                   : () => setState(() {
@@ -282,7 +267,6 @@ class _LoginScreenState extends State<LoginScreen> {
                 textInputAction: TextInputAction.go,
                 decoration: InputDecoration(
                   labelText: s.tr('sso_cookie_label'),
-                  prefixIcon: const Icon(Icons.key_rounded),
                 ),
                 onSubmitted: (_) => _submitCookie(),
               ),
@@ -298,29 +282,18 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Widget _intro(ThemeData theme, {required bool wide}) {
+  Widget _intro(ThemeData theme) {
     final cs = theme.colorScheme;
-    final align = wide ? CrossAxisAlignment.start : CrossAxisAlignment.center;
-    final textAlign = wide ? TextAlign.start : TextAlign.center;
     return Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: align,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        BrandLogo(size: wide ? 112 : 84),
-        SizedBox(height: wide ? Space.xxl : Space.xl),
-        Text(
-          s.tr('login_tagline'),
-          textAlign: textAlign,
-          style:
-              (wide
-                      ? theme.textTheme.displaySmall
-                      : theme.textTheme.headlineMedium)
-                  ?.copyWith(height: 1.1),
-        ),
-        const SizedBox(height: Space.md),
+        const BrandLogo(),
+        const SizedBox(height: Space.xl),
+        Text(s.tr('app_name'), style: theme.textTheme.headlineLarge),
+        const SizedBox(height: Space.sm),
         Text(
           s.tr('sign_in_subtitle'),
-          textAlign: textAlign,
           style: theme.textTheme.bodyLarge?.copyWith(
             color: cs.onSurfaceVariant,
           ),
@@ -329,93 +302,51 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Widget _card(ThemeData theme) {
-    final dark = theme.brightness == Brightness.dark;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: (dark ? Ember.nightRaised : Colors.white).withValues(
-          alpha: dark ? 0.82 : 0.9,
-        ),
-        borderRadius: BorderRadius.circular(Radii.xl),
-        border: Border.all(
-          color: (dark ? Colors.white : Ember.plum).withValues(alpha: 0.08),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: (dark ? Colors.black : Ember.plum).withValues(
-              alpha: dark ? 0.4 : 0.10,
-            ),
-            blurRadius: 40,
-            offset: const Offset(0, 18),
-          ),
-        ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          Space.xl,
-          Space.xl,
-          Space.xl,
-          Space.lg,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(s.tr('sign_in_title'), style: theme.textTheme.titleLarge),
-            const SizedBox(height: Space.lg),
-            _form(theme),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
       resizeToAvoidBottomInset: true,
-      body: EmberBackdrop(
-        child: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, c) {
-              final wide = c.maxWidth >= 760;
-              final Widget body = wide
-                  ? ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1000),
-                      child: Row(
-                        children: [
-                          Expanded(child: _intro(theme, wide: true)),
-                          const SizedBox(width: Space.xxxl),
-                          SizedBox(width: 420, child: _card(theme)),
-                        ],
-                      ),
-                    )
-                  : ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 440),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _intro(theme, wide: false),
-                          const SizedBox(height: Space.xxl),
-                          _card(theme),
-                        ],
-                      ),
-                    );
-              return Center(
-                child: SingleChildScrollView(
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: wide ? Space.xxl : Space.lg,
-                    vertical: Space.xl,
-                  ),
-                  child: AutofillGroup(child: FadeSlideIn(child: body)),
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, c) {
+            final wide = c.maxWidth >= 760;
+            final Widget body = wide
+                ? ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 880),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: _intro(theme)),
+                        const SizedBox(width: Space.xxxl),
+                        SizedBox(width: 380, child: _form(theme)),
+                      ],
+                    ),
+                  )
+                : ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _intro(theme),
+                        const SizedBox(height: Space.xxl),
+                        _form(theme),
+                      ],
+                    ),
+                  );
+            return Center(
+              child: SingleChildScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.symmetric(
+                  horizontal: wide ? Space.xxl : Space.xl,
+                  vertical: Space.xl,
                 ),
-              );
-            },
-          ),
+                child: AutofillGroup(child: body),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -449,7 +380,7 @@ class _ErrorBanner extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: cs.errorContainer,
-                    borderRadius: BorderRadius.circular(Radii.sm),
+                    borderRadius: BorderRadius.circular(Radii.control),
                   ),
                   child: Row(
                     children: [

@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_strings.dart';
@@ -7,50 +6,8 @@ import '../theme.dart';
 import 'music_widgets.dart';
 import 'state_views.dart';
 
-/// Greeting key for the local time of day.
-String greetingKey(DateTime now) {
-  final h = now.hour;
-  if (h >= 5 && h < 12) return 'greeting_morning';
-  if (h >= 12 && h < 18) return 'greeting_afternoon';
-  if (h >= 18 && h < 23) return 'greeting_evening';
-  return 'greeting_night';
-}
-
-/// Ambient glow behind the top of a tab, tinted by the current artwork.
-class AmbientGlow extends StatelessWidget {
-  const AmbientGlow({super.key, required this.tint, this.height = 420});
-  final ValueListenable<Color?> tint;
-  final double height;
-
-  @override
-  Widget build(BuildContext context) {
-    final b = Theme.of(context).brightness;
-    return IgnorePointer(
-      child: ValueListenableBuilder<Color?>(
-        valueListenable: tint,
-        builder: (context, color, _) => TweenAnimationBuilder<Color?>(
-          tween: ColorTween(end: NoemtTheme.washFrom(color, b)),
-          duration: Motion.ambient,
-          builder: (context, wash, _) => Container(
-            height: height,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  wash!.withValues(alpha: b == Brightness.dark ? 0.55 : 0.7),
-                  wash.withValues(alpha: 0),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Home: greeting header and horizontal shelves built from the charts.
+/// Home: the charts as three plain lists of different density: ranked
+/// songs, larger album rows and a small grid of playlists.
 class HomeFeed extends StatelessWidget {
   const HomeFeed({
     super.key,
@@ -63,11 +20,7 @@ class HomeFeed extends StatelessWidget {
     required this.onRefresh,
     required this.onOpen,
     required this.onMenu,
-    required this.tint,
-    required this.accountLabel,
-    required this.onAccount,
     required this.onSeeAll,
-    this.now,
   });
 
   final AppStrings strings;
@@ -79,39 +32,45 @@ class HomeFeed extends StatelessWidget {
   final Future<void> Function() onRefresh;
   final ValueChanged<MusicTrack> onOpen;
   final ValueChanged<MusicTrack> onMenu;
-  final ValueListenable<Color?> tint;
-  final String accountLabel;
-  final VoidCallback onAccount;
   final void Function(String title, List<MusicTrack> items) onSeeAll;
-  final DateTime? now;
+
+  static const int songCount = 5;
+  static const int albumCount = 4;
 
   bool get _empty => songs.isEmpty && albums.isEmpty && playlists.isEmpty;
 
   @override
   Widget build(BuildContext context) {
-    final top = MediaQuery.paddingOf(context).top;
-    final bottom = MediaQuery.paddingOf(context).bottom;
+    final media = MediaQuery.of(context);
     final s = strings;
-    final header = LargeTitle(
-      subtitle: s.tr('app_name'),
-      title: s.tr(greetingKey(now ?? DateTime.now())),
-      padding: EdgeInsets.fromLTRB(
-        Space.lg,
-        top + Space.lg,
-        Space.sm,
-        Space.xs,
-      ),
-      trailing: IconButton(
-        tooltip: s.tr('tab_account'),
-        onPressed: onAccount,
-        icon: Monogram(text: accountLabel, size: 40),
-      ),
-    );
+    final wide = media.size.width >= 600;
+
+    var firstSection = true;
+    SliverToBoxAdapter header(String key, List<MusicTrack> items, int shown) {
+      final first = firstSection;
+      firstSection = false;
+      return SliverToBoxAdapter(
+        child: SectionHeader(
+          padding: EdgeInsets.fromLTRB(
+            Space.lg,
+            first ? Space.sm : Space.xl,
+            Space.xs,
+            Space.xs,
+          ),
+          title: s.tr(key),
+          actionLabel: items.length > shown ? s.tr('see_all') : null,
+          onAction: () => onSeeAll(s.tr(key), items),
+        ),
+      );
+    }
 
     final List<Widget> body;
     if (loading && _empty) {
       body = const [
-        SliverToBoxAdapter(key: ValueKey('loading'), child: SkeletonShelves()),
+        SliverToBoxAdapter(
+          key: ValueKey('loading'),
+          child: SkeletonList(count: 8, shrinkWrap: true),
+        ),
       ];
     } else if (error != null && _empty) {
       body = [
@@ -133,169 +92,87 @@ class HomeFeed extends StatelessWidget {
           child: StatusView(
             key: const ValueKey('empty'),
             scrollable: false,
-            icon: Icons.explore_outlined,
+            icon: Icons.album_outlined,
             title: s.tr('browse_empty_title'),
             message: s.tr('browse_empty'),
             actionLabel: s.tr('refresh'),
-            actionIcon: Icons.refresh_rounded,
             onAction: onRefresh,
           ),
         ),
       ];
     } else {
-      var shelf = 0;
+      final songsShown = songs.take(songCount).toList();
+      final albumsShown = albums.take(albumCount).toList();
+      final playlistsShown = playlists.take(wide ? 6 : 4).toList();
       body = [
         if (songs.isNotEmpty) ...[
-          SliverToBoxAdapter(
-            child: SectionHeader(
-              eyebrow: s.tr('shelf_charts'),
-              title: s.tr('top_songs'),
-              actionLabel: s.tr('see_all'),
-              onAction: () => onSeeAll(s.tr('top_songs'), songs),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: FadeSlideIn(
-              index: shelf++,
-              child: QuickPicks(
-                tracks: songs,
-                strings: s,
-                onOpen: onOpen,
-                onMenu: onMenu,
-              ),
+          header('top_songs', songs, songCount),
+          SliverList.builder(
+            itemCount: songsShown.length,
+            itemBuilder: (_, i) => TrackRow(
+              key: ValueKey('song:${songsShown[i].id}:$i'),
+              track: songsShown[i],
+              strings: s,
+              rank: i + 1,
+              showDuration: false,
+              onTap: () => onOpen(songsShown[i]),
+              onMenu: () => onMenu(songsShown[i]),
             ),
           ),
         ],
         if (albums.isNotEmpty) ...[
-          SliverToBoxAdapter(
-            child: SectionHeader(
-              title: s.tr('top_albums'),
-              actionLabel: s.tr('see_all'),
-              onAction: () => onSeeAll(s.tr('top_albums'), albums),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: FadeSlideIn(
-              index: shelf++,
-              child: Shelf(
-                tracks: albums,
-                strings: s,
-                onOpen: onOpen,
-                onMenu: onMenu,
-              ),
+          header('top_albums', albums, albumCount),
+          SliverList.builder(
+            itemCount: albumsShown.length,
+            itemBuilder: (_, i) => RecordRow(
+              key: ValueKey('album:${albumsShown[i].id}:$i'),
+              track: albumsShown[i],
+              strings: s,
+              onTap: () => onOpen(albumsShown[i]),
+              onMenu: () => onMenu(albumsShown[i]),
             ),
           ),
         ],
         if (playlists.isNotEmpty) ...[
-          SliverToBoxAdapter(
-            child: SectionHeader(
-              title: s.tr('featured_playlists'),
-              actionLabel: s.tr('see_all'),
-              onAction: () => onSeeAll(s.tr('featured_playlists'), playlists),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: FadeSlideIn(
-              index: shelf++,
-              child: Shelf(
-                tracks: playlists,
+          header('featured_playlists', playlists, playlistsShown.length),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, 0),
+            sliver: SliverGrid.builder(
+              gridDelegate: trackGridDelegate(media.textScaler),
+              itemCount: playlistsShown.length,
+              itemBuilder: (_, i) => TrackCard(
+                key: ValueKey('pl:${playlistsShown[i].id}:$i'),
+                track: playlistsShown[i],
                 strings: s,
-                onOpen: onOpen,
-                onMenu: onMenu,
-                cardWidth: 200,
+                onTap: () => onOpen(playlistsShown[i]),
+                onLongPress: () => onMenu(playlistsShown[i]),
               ),
             ),
           ),
         ],
-        SliverToBoxAdapter(child: SizedBox(height: Space.xl + bottom)),
+        SliverToBoxAdapter(
+          child: SizedBox(height: Space.xl + media.padding.bottom),
+        ),
       ];
     }
 
-    return Stack(
-      children: [
-        Positioned(top: 0, left: 0, right: 0, child: AmbientGlow(tint: tint)),
-        RefreshIndicator(
-          onRefresh: onRefresh,
-          edgeOffset: top,
-          child: CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              SliverToBoxAdapter(child: header),
-              ...body,
-            ],
-          ),
+    return SafeArea(
+      bottom: false,
+      child: RefreshIndicator(
+        onRefresh: onRefresh,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverToBoxAdapter(child: LargeTitle(title: s.tr('tab_home'))),
+            ...body,
+          ],
         ),
-      ],
+      ),
     );
   }
 }
 
-/// Columns of four song rows that page horizontally ("quick picks").
-class QuickPicks extends StatelessWidget {
-  const QuickPicks({
-    super.key,
-    required this.tracks,
-    required this.strings,
-    required this.onOpen,
-    required this.onMenu,
-    this.rows = 4,
-  });
-
-  final List<MusicTrack> tracks;
-  final AppStrings strings;
-  final ValueChanged<MusicTrack> onOpen;
-  final ValueChanged<MusicTrack> onMenu;
-  final int rows;
-
-  static double rowExtent(TextScaler scaler) {
-    final text = scaler.scale(15) * 1.45 + scaler.scale(12) * 1.4;
-    return (text > 52 ? text : 52) + Space.sm * 2 + 2;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final scaler = MediaQuery.textScalerOf(context);
-    final rowH = rowExtent(scaler);
-    final pages = (tracks.length / rows).ceil();
-    return LayoutBuilder(
-      builder: (context, c) {
-        final width = c.maxWidth;
-        // One column on phones (peeking the next), more on tablets.
-        final columnWidth = width < 600
-            ? width * 0.88
-            : (width - Space.lg) / (width ~/ 380).clamp(2, 4);
-        return SizedBox(
-          height: rowH * (tracks.length < rows ? tracks.length : rows),
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            physics: const PageScrollPhysics(parent: BouncingScrollPhysics()),
-            itemCount: pages,
-            itemExtent: columnWidth,
-            itemBuilder: (context, p) => Column(
-              children: [
-                for (var r = 0; r < rows; r++)
-                  if (p * rows + r < tracks.length)
-                    SizedBox(
-                      height: rowH,
-                      child: TrackRow(
-                        key: ValueKey('qp${p * rows + r}'),
-                        track: tracks[p * rows + r],
-                        strings: strings,
-                        showDuration: false,
-                        onTap: () => onOpen(tracks[p * rows + r]),
-                        onMenu: () => onMenu(tracks[p * rows + r]),
-                      ),
-                    ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-/// Horizontal shelf of artwork cards.
+/// Horizontal strip of covers (search results for artists and albums).
 class Shelf extends StatelessWidget {
   const Shelf({
     super.key,
@@ -303,8 +180,7 @@ class Shelf extends StatelessWidget {
     required this.strings,
     required this.onOpen,
     required this.onMenu,
-    this.cardWidth = 156,
-    this.showKind = false,
+    this.cardWidth = 140,
   });
 
   final List<MusicTrack> tracks;
@@ -312,23 +188,21 @@ class Shelf extends StatelessWidget {
   final ValueChanged<MusicTrack> onOpen;
   final ValueChanged<MusicTrack> onMenu;
   final double cardWidth;
-  final bool showKind;
 
   @override
   Widget build(BuildContext context) {
     final scaler = MediaQuery.textScalerOf(context);
-    final height = cardWidth + cardLabelExtent(scaler) + Space.md * 2;
+    final height = cardWidth + coverLabelExtent(scaler) + Space.sm * 2;
     return SizedBox(
       height: height,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        clipBehavior: Clip.none,
         padding: const EdgeInsets.symmetric(
           horizontal: Space.lg,
-          vertical: Space.md,
+          vertical: Space.sm,
         ),
         itemCount: tracks.length,
-        separatorBuilder: (_, _) => const SizedBox(width: Space.lg),
+        separatorBuilder: (_, _) => const SizedBox(width: Space.md),
         itemBuilder: (_, i) {
           final t = tracks[i];
           return SizedBox(
@@ -337,7 +211,6 @@ class Shelf extends StatelessWidget {
               key: ValueKey('${t.normalizedKind}:${t.id}:$i'),
               track: t,
               strings: strings,
-              showKind: showKind,
               onTap: () => onOpen(t),
               onLongPress: () => onMenu(t),
             ),
@@ -348,7 +221,7 @@ class Shelf extends StatelessWidget {
   }
 }
 
-/// Full list behind a shelf's "See all": songs as rows, the rest as a grid.
+/// Full list behind "Show all": songs as ranked rows, the rest as a grid.
 class ShelfScreen extends StatelessWidget {
   const ShelfScreen({
     super.key,
@@ -370,23 +243,20 @@ class ShelfScreen extends StatelessWidget {
     final songs = items.every((t) => !t.isCollection);
     final bottom = MediaQuery.paddingOf(context).bottom;
     return Scaffold(
+      appBar: AppBar(
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
       body: CustomScrollView(
         slivers: [
-          SliverAppBar.medium(
-            title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
           if (songs)
             SliverList.builder(
               itemCount: items.length,
-              itemBuilder: (_, i) => FadeSlideIn(
-                index: i,
-                child: TrackRow(
-                  track: items[i],
-                  strings: strings,
-                  number: i + 1,
-                  onTap: () => onOpen(items[i]),
-                  onMenu: () => onMenu(items[i]),
-                ),
+              itemBuilder: (_, i) => TrackRow(
+                track: items[i],
+                strings: strings,
+                rank: i + 1,
+                onTap: () => onOpen(items[i]),
+                onMenu: () => onMenu(items[i]),
               ),
             )
           else
@@ -397,14 +267,11 @@ class ShelfScreen extends StatelessWidget {
                   MediaQuery.textScalerOf(context),
                 ),
                 itemCount: items.length,
-                itemBuilder: (_, i) => FadeSlideIn(
-                  index: i,
-                  child: TrackCard(
-                    track: items[i],
-                    strings: strings,
-                    onTap: () => onOpen(items[i]),
-                    onLongPress: () => onMenu(items[i]),
-                  ),
+                itemBuilder: (_, i) => TrackCard(
+                  track: items[i],
+                  strings: strings,
+                  onTap: () => onOpen(items[i]),
+                  onLongPress: () => onMenu(items[i]),
                 ),
               ),
             ),

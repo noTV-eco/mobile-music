@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_strings.dart';
@@ -8,59 +9,58 @@ import 'state_views.dart';
 
 const libraryKinds = ['songs', 'playlists', 'albums', 'artists'];
 
-IconData libraryKindIcon(String kind) => switch (kind) {
-  'playlists' => Icons.queue_music_rounded,
-  'albums' => Icons.album_rounded,
-  'artists' => Icons.person_rounded,
-  _ => Icons.music_note_rounded,
-};
+/// Index letter for a title: A-Z (accents folded), otherwise '#'.
+String indexLetter(String title) {
+  final t = title.trim();
+  if (t.isEmpty) return '#';
+  var c = t[0].toUpperCase();
+  const folded = {
+    'Ä': 'A',
+    'Á': 'A',
+    'À': 'A',
+    'Â': 'A',
+    'Å': 'A',
+    'Ã': 'A',
+    'Ö': 'O',
+    'Ó': 'O',
+    'Ò': 'O',
+    'Ô': 'O',
+    'Ø': 'O',
+    'Õ': 'O',
+    'Ü': 'U',
+    'Ú': 'U',
+    'Ù': 'U',
+    'Û': 'U',
+    'É': 'E',
+    'È': 'E',
+    'Ê': 'E',
+    'Ë': 'E',
+    'Í': 'I',
+    'Ì': 'I',
+    'Î': 'I',
+    'Ï': 'I',
+    'Ç': 'C',
+    'Ñ': 'N',
+    'ß': 'S',
+  };
+  c = folded[c] ?? c;
+  final code = c.codeUnitAt(0);
+  return code >= 65 && code <= 90 ? c : '#';
+}
 
-/// Pinned sliver header with a fixed extent (pills, search field).
-class PinnedBar extends SliverPersistentHeaderDelegate {
-  PinnedBar({required this.extent, required this.child});
-  final double extent;
-  final Widget child;
-
-  @override
-  double get minExtent => extent;
-  @override
-  double get maxExtent => extent;
-
-  @override
-  Widget build(BuildContext context, double shrinkOffset, bool overlaps) {
-    final theme = Theme.of(context);
-    return AnimatedContainer(
-      duration: Motion.fast,
-      decoration: BoxDecoration(
-        color: overlaps
-            ? theme.colorScheme.surfaceContainerLow.withValues(alpha: 0.96)
-            : theme.scaffoldBackgroundColor.withValues(alpha: 0),
-        border: Border(
-          bottom: BorderSide(
-            color: overlaps
-                ? theme.colorScheme.outlineVariant
-                : Colors.transparent,
-          ),
-        ),
-      ),
-      alignment: Alignment.centerLeft,
-      child: child,
-    );
+/// First position of each index letter in [items], in list order.
+Map<String, int> letterPositions(List<MusicTrack> items) {
+  final out = <String, int>{};
+  for (var i = 0; i < items.length; i++) {
+    out.putIfAbsent(indexLetter(items[i].title), () => i);
   }
-
-  @override
-  bool shouldRebuild(PinnedBar old) => true;
+  return out;
 }
 
-/// Height of a [PillSegments] row for the given text scale.
-double pillBarExtent(TextScaler scaler) {
-  final pill = scaler.scale(14) * 1.43 + Space.sm * 2;
-  return (pill > 40 ? pill : 40) + Space.md * 2;
-}
-
-/// Library: kind pills (pinned), songs as rows, other kinds as a grid.
-/// Loads the next page automatically near the end of the list.
-class LibraryView extends StatelessWidget {
+/// Library: kind tabs, songs/artists as rows, albums/playlists as a cover
+/// grid, and an A-Z index on the right edge for long lists. Loads the next
+/// page automatically near the end of the list.
+class LibraryView extends StatefulWidget {
   const LibraryView({
     super.key,
     required this.strings,
@@ -92,28 +92,77 @@ class LibraryView extends StatelessWidget {
   final ValueChanged<MusicTrack> onMenu;
   final VoidCallback onBrowse;
 
+  /// Lists shorter than this get no index.
+  static const int indexThreshold = 24;
+
+  /// Max grid tile width in the library (denser than elsewhere).
+  static const double gridTile = 136;
+
+  @override
+  State<LibraryView> createState() => _LibraryViewState();
+}
+
+class _LibraryViewState extends State<LibraryView> {
+  final _scroll = ScrollController();
+
+  bool get _grid => widget.kind == 'albums' || widget.kind == 'playlists';
+
+  @override
+  void didUpdateWidget(covariant LibraryView old) {
+    super.didUpdateWidget(old);
+    if (old.kind != widget.kind && _scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _jumpTo(int index, double width) {
+    if (!_scroll.hasClients) return;
+    final scaler = MediaQuery.textScalerOf(context);
+    final double offset;
+    if (_grid) {
+      final m = coverGridMetrics(
+        width - Space.lg * 2,
+        scaler,
+        maxTileWidth: LibraryView.gridTile,
+      );
+      offset = Space.sm + (index ~/ m.columns) * m.stride;
+    } else {
+      offset = index * TrackRow.extent(scaler);
+    }
+    _scroll.jumpTo(offset.clamp(0.0, _scroll.position.maxScrollExtent));
+  }
+
   @override
   Widget build(BuildContext context) {
-    final s = strings;
+    final s = widget.strings;
+    final items = widget.items;
     final media = MediaQuery.of(context);
     final scaler = media.textScaler;
+    final showIndex =
+        items.length >= LibraryView.indexThreshold && !widget.loading;
+    final rightInset = showIndex ? AlphabetIndex.width : 0.0;
+
     final List<Widget> content;
-    if (loading && items.isEmpty) {
+    if (widget.loading && items.isEmpty) {
       content = [
         SliverToBoxAdapter(
-          child: kind == 'songs'
-              ? const SkeletonList(count: 8, shrinkWrap: true)
-              : const SkeletonGrid(count: 6, shrinkWrap: true),
+          child: _grid
+              ? const SkeletonGrid(count: 6, shrinkWrap: true)
+              : const SkeletonList(count: 8, shrinkWrap: true),
         ),
       ];
-    } else if (error != null && items.isEmpty) {
+    } else if (widget.error != null && items.isEmpty) {
       content = [
         SliverFillRemaining(
           hasScrollBody: false,
           child: StatusView.error(
             strings: s,
-            message: error,
-            onRetry: onRefresh,
+            message: widget.error,
+            onRetry: widget.onRefresh,
             scrollable: false,
           ),
         ),
@@ -128,25 +177,26 @@ class LibraryView extends StatelessWidget {
             title: s.tr('library_empty_title'),
             message: s.tr('library_empty'),
             actionLabel: s.tr('library_empty_action'),
-            actionIcon: Icons.explore_rounded,
-            onAction: onBrowse,
+            onAction: widget.onBrowse,
           ),
         ),
       ];
-    } else if (kind == 'songs') {
+    } else if (!_grid) {
       content = [
-        SliverList.builder(
+        SliverFixedExtentList.builder(
+          itemExtent: TrackRow.extent(scaler),
           itemCount: items.length,
           itemBuilder: (_, i) {
             final t = items[i];
-            return FadeSlideIn(
-              key: ValueKey('$kind:${t.id}:$i'),
-              index: i,
+            return Padding(
+              padding: EdgeInsets.only(right: rightInset),
               child: TrackRow(
+                key: ValueKey('${widget.kind}:${t.id}:$i'),
                 track: t,
                 strings: s,
-                onTap: () => onOpen(t),
-                onMenu: () => onMenu(t),
+                showDuration: !t.isArtist,
+                onTap: () => widget.onOpen(t),
+                onMenu: () => widget.onMenu(t),
               ),
             );
           },
@@ -155,27 +205,26 @@ class LibraryView extends StatelessWidget {
     } else {
       content = [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
             Space.lg,
             Space.sm,
-            Space.lg,
+            Space.lg + rightInset,
             Space.lg,
           ),
           sliver: SliverGrid.builder(
-            gridDelegate: trackGridDelegate(scaler),
+            gridDelegate: trackGridDelegate(
+              scaler,
+              maxTileWidth: LibraryView.gridTile,
+            ),
             itemCount: items.length,
             itemBuilder: (_, i) {
               final t = items[i];
-              return FadeSlideIn(
-                key: ValueKey('$kind:${t.id}:$i'),
-                index: i,
-                child: TrackCard(
-                  track: t,
-                  strings: s,
-                  showKind: false,
-                  onTap: () => onOpen(t),
-                  onLongPress: () => onMenu(t),
-                ),
+              return TrackCard(
+                key: ValueKey('${widget.kind}:${t.id}:$i'),
+                track: t,
+                strings: s,
+                onTap: () => widget.onOpen(t),
+                onLongPress: () => widget.onMenu(t),
               );
             },
           ),
@@ -183,80 +232,195 @@ class LibraryView extends StatelessWidget {
       ];
     }
 
-    final footer = hasMore && items.isNotEmpty
+    final footer = widget.hasMore && items.isNotEmpty
         ? Padding(
             padding: const EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.xl),
             child: Center(
-              child: AnimatedSwitcher(
-                duration: Motion.fast,
-                child: loadingMore
-                    ? const Padding(
-                        padding: EdgeInsets.all(Space.md),
-                        child: SizedBox.square(
-                          dimension: 24,
-                          child: CircularProgressIndicator(strokeWidth: 2.5),
-                        ),
-                      )
-                    : OutlinedButton.icon(
-                        onPressed: onLoadMore,
-                        icon: const Icon(Icons.expand_more_rounded),
-                        label: Text(s.tr('load_more')),
+              child: widget.loadingMore
+                  ? const Padding(
+                      padding: EdgeInsets.all(Space.md),
+                      child: SizedBox.square(
+                        dimension: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2),
                       ),
-              ),
+                    )
+                  : OutlinedButton(
+                      onPressed: widget.onLoadMore,
+                      child: Text(s.tr('load_more')),
+                    ),
             ),
           )
         : null;
 
+    final list = NotificationListener<ScrollNotification>(
+      onNotification: (n) {
+        if (widget.hasMore &&
+            !widget.loadingMore &&
+            !widget.loading &&
+            n.metrics.axis == Axis.vertical &&
+            n.metrics.extentAfter < 600) {
+          widget.onLoadMore();
+        }
+        return false;
+      },
+      child: RefreshIndicator(
+        onRefresh: widget.onRefresh,
+        child: CustomScrollView(
+          controller: _scroll,
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            ...content,
+            if (footer != null) SliverToBoxAdapter(child: footer),
+            SliverToBoxAdapter(
+              child: SizedBox(height: media.padding.bottom + Space.lg),
+            ),
+          ],
+        ),
+      ),
+    );
+
     return SafeArea(
       bottom: false,
-      child: NotificationListener<ScrollNotification>(
-        onNotification: (n) {
-          if (hasMore &&
-              !loadingMore &&
-              !loading &&
-              n.metrics.axis == Axis.vertical &&
-              n.metrics.extentAfter < 600) {
-            onLoadMore();
-          }
-          return false;
-        },
-        child: RefreshIndicator(
-          onRefresh: onRefresh,
-          child: CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            slivers: [
-              SliverToBoxAdapter(
-                child: LargeTitle(
-                  title: s.tr('tab_library'),
-                  padding: const EdgeInsets.fromLTRB(
-                    Space.lg,
-                    Space.lg,
-                    Space.sm,
-                    Space.xs,
-                  ),
-                ),
-              ),
-              SliverPersistentHeader(
-                pinned: true,
-                delegate: PinnedBar(
-                  extent: pillBarExtent(scaler),
-                  child: PillSegments<String>(
-                    values: libraryKinds,
-                    selected: kind,
-                    labelOf: (k) => s.tr('lib_$k'),
-                    iconOf: libraryKindIcon,
-                    onSelected: onKind,
-                  ),
-                ),
-              ),
-              ...content,
-              if (footer != null) SliverToBoxAdapter(child: footer),
-              SliverToBoxAdapter(
-                child: SizedBox(height: media.padding.bottom + Space.lg),
-              ),
-            ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LargeTitle(
+            title: s.tr('tab_library'),
+            padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.xs, 0),
           ),
+          TextTabs<String>(
+            values: libraryKinds,
+            selected: widget.kind,
+            labelOf: (k) => s.tr('lib_$k'),
+            onSelected: widget.onKind,
+          ),
+          const Divider(),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, c) => Stack(
+                children: [
+                  list,
+                  if (showIndex)
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      bottom: media.padding.bottom,
+                      child: AlphabetIndex(
+                        positions: letterPositions(items),
+                        strings: s,
+                        onLetter: (i) => _jumpTo(i, c.maxWidth),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A quiet A-Z column on the right edge. Shows only letters that exist in
+/// the loaded items; tap or drag to jump.
+class AlphabetIndex extends StatefulWidget {
+  const AlphabetIndex({
+    super.key,
+    required this.positions,
+    required this.strings,
+    required this.onLetter,
+  });
+
+  static const double width = 28;
+
+  final Map<String, int> positions;
+  final AppStrings strings;
+  final ValueChanged<int> onLetter;
+
+  @override
+  State<AlphabetIndex> createState() => _AlphabetIndexState();
+}
+
+class _AlphabetIndexState extends State<AlphabetIndex> {
+  String? _active;
+
+  List<String> get _letters {
+    final l = widget.positions.keys.toList()
+      ..sort((a, b) {
+        if (a == '#') return 1;
+        if (b == '#') return -1;
+        return a.compareTo(b);
+      });
+    return l;
+  }
+
+  void _pick(double dy, double height, List<String> letters) {
+    if (letters.isEmpty || height <= 0) return;
+    final i = (dy / height * letters.length).floor().clamp(
+      0,
+      letters.length - 1,
+    );
+    final letter = letters[i];
+    if (letter == _active) return;
+    HapticFeedback.selectionClick();
+    setState(() => _active = letter);
+    widget.onLetter(widget.positions[letter]!);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final letters = _letters;
+    const rowH = 17.0;
+    return Semantics(
+      label: widget.strings.tr('az_index'),
+      container: true,
+      child: SizedBox(
+        width: AlphabetIndex.width,
+        child: LayoutBuilder(
+          builder: (context, c) {
+            final height = (rowH * letters.length).clamp(0.0, c.maxHeight);
+            return Center(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onVerticalDragStart: (d) =>
+                    _pick(d.localPosition.dy, height, letters),
+                onVerticalDragUpdate: (d) =>
+                    _pick(d.localPosition.dy, height, letters),
+                onVerticalDragEnd: (_) => setState(() => _active = null),
+                onTapDown: (d) => _pick(d.localPosition.dy, height, letters),
+                onTapUp: (_) => setState(() => _active = null),
+                child: SizedBox(
+                  height: height,
+                  width: AlphabetIndex.width,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      for (final l in letters)
+                        Semantics(
+                          button: true,
+                          label: widget.strings.tr('az_letter', {'letter': l}),
+                          onTap: () => widget.onLetter(widget.positions[l]!),
+                          excludeSemantics: true,
+                          child: Text(
+                            l,
+                            textScaler: TextScaler.noScaling,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: l == _active
+                                  ? cs.primary
+                                  : cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
         ),
       ),
     );

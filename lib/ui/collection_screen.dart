@@ -6,7 +6,6 @@ import '../l10n/app_strings.dart';
 import '../models/music_models.dart';
 import '../theme.dart';
 import 'artwork_image.dart';
-import 'artwork_palette.dart';
 import 'music_widgets.dart';
 import 'state_views.dart';
 import 'track_menu_sheet.dart';
@@ -91,7 +90,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
     await widget.onPlay(widget.track);
   }
 
-  Widget _header(CollectionDetail? detail, Color? tint) {
+  Widget _header(CollectionDetail? detail) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final t = widget.track;
@@ -113,129 +112,115 @@ class _CollectionScreenState extends State<CollectionScreen> {
             : totalMin > 0
             ? s.tr('tracks_summary', {'count': tracks.length, 'min': totalMin})
             : s.tr('track_count', {'count': tracks.length}),
-    ].join(' · ');
+    ].join(', ');
     final canPlay = detail != null && tracks.isNotEmpty;
-    final wash = NoemtTheme.washFrom(tint, theme.brightness);
-    final top = MediaQuery.paddingOf(context).top;
+    final playLabel = s.tr(switch (t.normalizedKind) {
+      'album' => 'play_album',
+      'playlist' => 'play_playlist',
+      _ => 'play_all',
+    });
     return LayoutBuilder(
       builder: (context, c) {
         final wide = c.maxWidth >= 720;
-        final size = wide ? 240.0 : (c.maxWidth * 0.62).clamp(160.0, 280.0);
-        final artwork = DecoratedBox(
-          decoration: BoxDecoration(
-            shape: t.isArtist ? BoxShape.circle : BoxShape.rectangle,
-            borderRadius: t.isArtist ? null : BorderRadius.circular(Radii.xl),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.3),
-                blurRadius: 36,
-                offset: const Offset(0, 18),
-              ),
-            ],
-          ),
-          child: ArtworkImage(
-            url: art,
-            seed: title,
-            width: size,
-            height: size,
-            borderRadius: Radii.xl,
-            circular: t.isArtist,
-            fallbackIcon: t.isArtist
-                ? Icons.person_rounded
-                : Icons.album_rounded,
-          ),
-        );
-        final align = wide
-            ? CrossAxisAlignment.start
-            : CrossAxisAlignment.center;
-        final textAlign = wide ? TextAlign.start : TextAlign.center;
+        final size = wide ? 220.0 : 128.0;
         final info = Column(
-          crossAxisAlignment: align,
+          crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               title,
-              textAlign: textAlign,
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.headlineMedium,
+              style: wide
+                  ? theme.textTheme.headlineLarge
+                  : theme.textTheme.headlineSmall,
             ),
             if (artist.isNotEmpty && !t.isArtist) ...[
               const SizedBox(height: Space.xs),
               Text(
                 artist,
-                textAlign: textAlign,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleMedium?.copyWith(color: cs.primary),
+                style: theme.textTheme.bodyLarge,
               ),
             ],
             const SizedBox(height: Space.xs),
             Text(
               summary,
-              textAlign: textAlign,
-              style: theme.textTheme.bodySmall?.copyWith(
+              style: theme.textTheme.bodyMedium?.copyWith(
                 color: cs.onSurfaceVariant,
               ),
             ),
-            if (!t.isArtist) ...[
-              const SizedBox(height: Space.lg),
-              Wrap(
-                alignment: wide ? WrapAlignment.start : WrapAlignment.center,
+          ],
+        );
+        final actions = t.isArtist
+            ? const SizedBox.shrink()
+            : Wrap(
                 spacing: Space.md,
                 runSpacing: Space.sm,
                 children: [
-                  GradientButton(
-                    label: s.tr('play_all'),
-                    icon: Icons.play_arrow_rounded,
+                  FilledButton.icon(
                     onPressed: canPlay
                         ? () {
                             HapticFeedback.lightImpact();
                             widget.onPlay(widget.track);
                           }
                         : null,
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    label: Text(playLabel),
                   ),
-                  SizedBox(
-                    height: 54,
-                    child: OutlinedButton.icon(
-                      onPressed: canPlay ? _shuffle : null,
-                      icon: const Icon(Icons.shuffle_rounded),
-                      label: Text(s.tr('play_shuffled')),
-                    ),
+                  OutlinedButton.icon(
+                    onPressed: canPlay ? _shuffle : null,
+                    icon: const Icon(Icons.shuffle_rounded, size: 20),
+                    label: Text(s.tr('play_shuffled')),
                   ),
                 ],
-              ),
-            ],
-          ],
+              );
+        final cover = ArtworkImage(
+          url: art,
+          width: size,
+          height: size,
+          circular: t.isArtist,
+          fallbackIcon: t.isArtist ? Icons.person_rounded : Icons.album_rounded,
         );
-        return AnimatedContainer(
-          duration: Motion.ambient,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [wash.withValues(alpha: 0.85), wash.withValues(alpha: 0)],
-            ),
-          ),
-          padding: EdgeInsets.fromLTRB(
-            Space.xl,
-            top + kToolbarHeight,
-            Space.xl,
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(
+            Space.lg,
+            Space.sm,
+            Space.lg,
             Space.lg,
           ),
           child: wide
               ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    artwork,
-                    const SizedBox(width: Space.xxl),
-                    Expanded(child: info),
+                    cover,
+                    const SizedBox(width: Space.xl),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          info,
+                          const SizedBox(height: Space.lg),
+                          actions,
+                        ],
+                      ),
+                    ),
                   ],
                 )
               : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    artwork,
-                    const SizedBox(height: Space.xl),
-                    info,
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        cover,
+                        const SizedBox(width: Space.lg),
+                        Expanded(child: info),
+                      ],
+                    ),
+                    const SizedBox(height: Space.lg),
+                    actions,
                   ],
                 ),
         );
@@ -243,94 +228,89 @@ class _CollectionScreenState extends State<CollectionScreen> {
     );
   }
 
-  Widget _row(MusicTrack track, int index, bool numbered) {
+  Widget _row(MusicTrack track, int index, bool numbered, String albumArtist) {
     final number = track.trackNumber > 0 ? track.trackNumber : index + 1;
-    return FadeSlideIn(
+    return TrackRow(
       key: ValueKey('${track.id}:$index'),
-      index: index,
-      child: TrackRow(
-        track: track,
-        strings: s,
-        number: numbered ? number : null,
-        onTap: () => _open(track),
-        onMenu: () => _menu(track),
-      ),
+      track: track,
+      strings: s,
+      number: numbered ? number : null,
+      // On an album, only name the artist when it differs from the album's.
+      subtitle: numbered && track.artist == albumArtist ? '' : null,
+      onTap: () => _open(track),
+      onMenu: () => _menu(track),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final t = widget.track;
-    return ArtworkColorBuilder(
-      url: t.sizedArtwork(120),
-      builder: (context, tint) => Scaffold(
-        extendBodyBehindAppBar: true,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          title: const SizedBox.shrink(),
-        ),
-        body: FutureBuilder<CollectionDetail>(
-          future: _detail,
-          builder: (context, snapshot) {
-            final Widget child;
-            if (snapshot.hasError) {
-              child = StatusView.error(
-                key: const ValueKey('error'),
-                strings: s,
-                message: friendlyError(s, snapshot.error!),
-                onRetry: _reload,
-              );
-            } else if (!snapshot.hasData) {
-              child = ListView(
-                key: const ValueKey('loading'),
-                padding: EdgeInsets.zero,
-                physics: const NeverScrollableScrollPhysics(),
-                children: [
-                  _header(null, tint),
-                  const SkeletonList(count: 6, shrinkWrap: true),
-                ],
-              );
-            } else {
-              final detail = snapshot.data!;
-              // Albums are numbered; playlists and artist pages show artwork.
-              final numbered = t.normalizedKind == 'album';
-              child = CustomScrollView(
-                key: const ValueKey('detail'),
-                physics: const AlwaysScrollableScrollPhysics(),
-                slivers: [
-                  SliverToBoxAdapter(child: _header(detail, tint)),
-                  if (detail.tracks.isEmpty)
-                    SliverToBoxAdapter(
-                      child: StatusView(
-                        scrollable: false,
-                        icon: Icons.music_off_rounded,
-                        title: s.tr('collection_empty_title'),
-                        message: s.tr(
-                          t.isArtist ? 'artist_no_albums' : 'collection_empty',
-                        ),
-                        compact: true,
+    return Scaffold(
+      appBar: AppBar(),
+      body: FutureBuilder<CollectionDetail>(
+        future: _detail,
+        builder: (context, snapshot) {
+          final Widget child;
+          if (snapshot.hasError) {
+            child = StatusView.error(
+              key: const ValueKey('error'),
+              strings: s,
+              message: friendlyError(s, snapshot.error!),
+              onRetry: _reload,
+            );
+          } else if (!snapshot.hasData) {
+            child = ListView(
+              key: const ValueKey('loading'),
+              padding: EdgeInsets.zero,
+              physics: const NeverScrollableScrollPhysics(),
+              children: [
+                _header(null),
+                const SkeletonList(count: 6, shrinkWrap: true),
+              ],
+            );
+          } else {
+            final detail = snapshot.data!;
+            // Albums are numbered; playlists and artist pages show artwork.
+            final numbered = t.normalizedKind == 'album';
+            child = CustomScrollView(
+              key: const ValueKey('detail'),
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverToBoxAdapter(child: _header(detail)),
+                if (detail.tracks.isEmpty)
+                  SliverToBoxAdapter(
+                    child: StatusView(
+                      scrollable: false,
+                      icon: Icons.music_off_rounded,
+                      title: s.tr('collection_empty_title'),
+                      message: s.tr(
+                        t.isArtist ? 'artist_no_albums' : 'collection_empty',
                       ),
-                    )
-                  else
-                    SliverSafeArea(
-                      top: false,
-                      sliver: SliverList.builder(
-                        itemCount: detail.tracks.length,
-                        itemBuilder: (_, i) =>
-                            _row(detail.tracks[i], i, numbered),
+                      compact: true,
+                    ),
+                  )
+                else
+                  SliverSafeArea(
+                    top: false,
+                    sliver: SliverList.builder(
+                      itemCount: detail.tracks.length,
+                      itemBuilder: (_, i) => _row(
+                        detail.tracks[i],
+                        i,
+                        numbered,
+                        detail.artist.isNotEmpty ? detail.artist : t.artist,
                       ),
                     ),
-                  const SliverToBoxAdapter(child: SizedBox(height: Space.xl)),
-                ],
-              );
-            }
-            return RefreshIndicator(
-              onRefresh: _reload,
-              edgeOffset: MediaQuery.paddingOf(context).top,
-              child: AnimatedSwitcher(duration: Motion.medium, child: child),
+                  ),
+                const SliverToBoxAdapter(child: SizedBox(height: Space.xl)),
+              ],
             );
-          },
-        ),
+          }
+          return RefreshIndicator(
+            onRefresh: _reload,
+            child: AnimatedSwitcher(duration: Motion.fast, child: child),
+          );
+        },
       ),
     );
   }

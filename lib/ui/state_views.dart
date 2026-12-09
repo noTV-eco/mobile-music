@@ -27,8 +27,8 @@ void tapHaptic() => HapticFeedback.selectionClick();
 /// Slightly stronger haptic for primary actions (play/pause).
 void primaryHaptic() => HapticFeedback.lightImpact();
 
-/// Centered illustration + title + message + optional action. Used for empty
-/// and error states. The glyph sits on a soft brand-gradient disc with a halo.
+/// Centered icon, title, message and optional action. Used for empty and
+/// error states.
 class StatusView extends StatelessWidget {
   const StatusView({
     super.key,
@@ -36,7 +36,6 @@ class StatusView extends StatelessWidget {
     required this.title,
     this.message,
     this.actionLabel,
-    this.actionIcon,
     this.onAction,
     this.compact = false,
     this.scrollable = true,
@@ -56,7 +55,6 @@ class StatusView extends StatelessWidget {
     title: strings.tr('error_title'),
     message: message ?? strings.tr('error_load_failed'),
     actionLabel: onRetry == null ? null : strings.tr('retry'),
-    actionIcon: Icons.refresh_rounded,
     onAction: onRetry,
     compact: compact,
     scrollable: scrollable,
@@ -66,7 +64,6 @@ class StatusView extends StatelessWidget {
   final String title;
   final String? message;
   final String? actionLabel;
-  final IconData? actionIcon;
   final VoidCallback? onAction;
   final bool compact;
 
@@ -77,50 +74,14 @@ class StatusView extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final disc = compact ? 64.0 : 96.0;
     final content = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         ExcludeSemantics(
-          child: SizedBox.square(
-            dimension: disc + 24,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                // Halo
-                Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: RadialGradient(
-                      colors: [
-                        cs.primary.withValues(alpha: 0.18),
-                        cs.primary.withValues(alpha: 0),
-                      ],
-                    ),
-                  ),
-                ),
-                Container(
-                  width: disc,
-                  height: disc,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        Ember.coral.withValues(alpha: 0.22),
-                        Ember.magenta.withValues(alpha: 0.22),
-                      ],
-                    ),
-                    border: Border.all(
-                      color: cs.primary.withValues(alpha: 0.25),
-                      width: 1.5,
-                    ),
-                  ),
-                  child: Icon(icon, size: disc * 0.44, color: cs.primary),
-                ),
-              ],
-            ),
+          child: Icon(
+            icon,
+            size: compact ? 36 : 44,
+            color: cs.onSurfaceVariant,
           ),
         ),
         SizedBox(height: compact ? Space.sm : Space.md),
@@ -128,7 +89,9 @@ class StatusView extends StatelessWidget {
           title,
           textAlign: TextAlign.center,
           style: compact
-              ? theme.textTheme.titleMedium
+              ? theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                )
               : theme.textTheme.titleLarge,
         ),
         if (message != null && message!.isNotEmpty) ...[
@@ -143,11 +106,7 @@ class StatusView extends StatelessWidget {
         ],
         if (actionLabel != null && onAction != null) ...[
           const SizedBox(height: Space.xl),
-          FilledButton.icon(
-            onPressed: onAction,
-            icon: Icon(actionIcon ?? Icons.arrow_forward_rounded),
-            label: Text(actionLabel!),
-          ),
+          FilledButton(onPressed: onAction, child: Text(actionLabel!)),
         ],
       ],
     );
@@ -185,62 +144,14 @@ class StatusView extends StatelessWidget {
   }
 }
 
-/// Shimmer for skeleton placeholders: one controller sweeps a soft highlight
-/// across every [SkeletonBox] below it.
-class SkeletonPulse extends StatefulWidget {
+/// Wraps static placeholder blocks (no shimmer) and hides them from
+/// screen readers.
+class SkeletonPulse extends StatelessWidget {
   const SkeletonPulse({super.key, required this.child});
   final Widget child;
 
   @override
-  State<SkeletonPulse> createState() => _SkeletonPulseState();
-}
-
-class _SkeletonPulseState extends State<SkeletonPulse>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1400),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final highlight = dark
-        ? Colors.white.withValues(alpha: 0.10)
-        : Colors.white.withValues(alpha: 0.75);
-    return ExcludeSemantics(
-      child: AnimatedBuilder(
-        animation: _c,
-        child: widget.child,
-        builder: (context, child) => ShaderMask(
-          blendMode: BlendMode.srcATop,
-          shaderCallback: (rect) => LinearGradient(
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-            colors: [Colors.transparent, highlight, Colors.transparent],
-            stops: const [0.3, 0.5, 0.7],
-            transform: _SweepTransform(_c.value),
-          ).createShader(rect),
-          child: child,
-        ),
-      ),
-    );
-  }
-}
-
-class _SweepTransform extends GradientTransform {
-  const _SweepTransform(this.t);
-  final double t;
-
-  @override
-  Matrix4? transform(Rect bounds, {TextDirection? textDirection}) =>
-      Matrix4.translationValues(bounds.width * (t * 2 - 1) * 1.2, 0, 0);
+  Widget build(BuildContext context) => ExcludeSemantics(child: child);
 }
 
 class SkeletonBox extends StatelessWidget {
@@ -248,7 +159,7 @@ class SkeletonBox extends StatelessWidget {
     super.key,
     this.width,
     this.height,
-    this.radius = Radii.xs,
+    this.radius = Radii.thumb,
     this.circle = false,
   });
   final double? width;
@@ -261,7 +172,7 @@ class SkeletonBox extends StatelessWidget {
     width: width,
     height: height,
     decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08),
+      color: Theme.of(context).colorScheme.surfaceContainerHigh,
       shape: circle ? BoxShape.circle : BoxShape.rectangle,
       borderRadius: circle ? null : BorderRadius.circular(radius),
     ),
@@ -288,57 +199,18 @@ class SkeletonGrid extends StatelessWidget {
 }
 
 class _SkeletonCard extends StatelessWidget {
-  const _SkeletonCard({this.width});
-  final double? width;
+  const _SkeletonCard();
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: width,
-    child: const Column(
+  Widget build(BuildContext context) => const SizedBox(
+    child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        AspectRatio(aspectRatio: 1, child: SkeletonBox(radius: Radii.lg)),
+        AspectRatio(aspectRatio: 1, child: SkeletonBox(radius: Radii.cover)),
         SizedBox(height: Space.md),
         FractionallySizedBox(widthFactor: 0.8, child: SkeletonBox(height: 12)),
         SizedBox(height: Space.sm),
         FractionallySizedBox(widthFactor: 0.5, child: SkeletonBox(height: 10)),
-      ],
-    ),
-  );
-}
-
-/// Skeleton for the home screen: a header line plus horizontal shelves.
-class SkeletonShelves extends StatelessWidget {
-  const SkeletonShelves({super.key, this.shelves = 3});
-  final int shelves;
-
-  @override
-  Widget build(BuildContext context) => SkeletonPulse(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (var s = 0; s < shelves; s++) ...[
-          const Padding(
-            padding: EdgeInsets.fromLTRB(
-              Space.lg,
-              Space.xl,
-              Space.lg,
-              Space.md,
-            ),
-            child: SkeletonBox(width: 160, height: 20, radius: Radii.xs),
-          ),
-          SizedBox(
-            height: 210,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              physics: const NeverScrollableScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: Space.lg),
-              itemCount: 4,
-              separatorBuilder: (_, _) => const SizedBox(width: Space.md),
-              itemBuilder: (_, _) => const _SkeletonCard(width: 150),
-            ),
-          ),
-        ],
       ],
     ),
   );
@@ -364,7 +236,7 @@ class SkeletonList extends StatelessWidget {
         ),
         child: Row(
           children: [
-            const SkeletonBox(width: 52, height: 52, radius: Radii.sm),
+            const SkeletonBox(width: 48, height: 48),
             const SizedBox(width: Space.lg),
             Expanded(
               child: Column(
@@ -389,45 +261,69 @@ class SkeletonList extends StatelessWidget {
   );
 }
 
-/// Grid layout shared by the browse/library/search grids and their skeleton:
-/// square artwork plus a label area whose height follows the text scale, so
-/// 2x text never overflows the card.
-SliverGridDelegate trackGridDelegate(TextScaler scaler) => _ArtworkGridDelegate(
-  labelExtent:
-      Space.md +
-      scaler.scale(14) * 1.5 +
-      Space.xxs +
-      scaler.scale(12) * 1.5 +
-      Space.sm,
-);
+/// Label area under a grid cover (title + artist), following the text scale
+/// so 2x text never overflows the card.
+double coverLabelExtent(TextScaler scaler) =>
+    Space.sm +
+    scaler.scale(14) * 1.35 +
+    Space.xxs +
+    scaler.scale(12) * 1.4 +
+    Space.sm;
+
+/// Columns and row stride of the cover grid at [width]. The library uses a
+/// smaller [maxTileWidth] for a denser grid.
+({int columns, double tile, double stride}) coverGridMetrics(
+  double width,
+  TextScaler scaler, {
+  double maxTileWidth = 200,
+}) {
+  const spacing = Space.md;
+  final columns = ((width + spacing) / (maxTileWidth + spacing)).ceil().clamp(
+    2,
+    12,
+  );
+  final tile = (width - spacing * (columns - 1)) / columns;
+  return (
+    columns: columns,
+    tile: tile,
+    stride: tile + coverLabelExtent(scaler) + Space.sm,
+  );
+}
+
+/// Grid layout shared by the home/library/search grids and their skeleton.
+SliverGridDelegate trackGridDelegate(
+  TextScaler scaler, {
+  double maxTileWidth = 200,
+}) => _ArtworkGridDelegate(scaler: scaler, maxTileWidth: maxTileWidth);
 
 class _ArtworkGridDelegate extends SliverGridDelegate {
-  const _ArtworkGridDelegate({required this.labelExtent});
-  final double labelExtent;
-  static const double maxTileWidth = 200;
-  static const double spacing = Space.md;
+  const _ArtworkGridDelegate({
+    required this.scaler,
+    required this.maxTileWidth,
+  });
+  final TextScaler scaler;
+  final double maxTileWidth;
 
   @override
   SliverGridLayout getLayout(SliverConstraints constraints) {
-    final width = constraints.crossAxisExtent;
-    final columns = ((width + spacing) / (maxTileWidth + spacing)).ceil().clamp(
-      2,
-      12,
+    final m = coverGridMetrics(
+      constraints.crossAxisExtent,
+      scaler,
+      maxTileWidth: maxTileWidth,
     );
-    final tile = (width - spacing * (columns - 1)) / columns;
     return SliverGridRegularTileLayout(
-      crossAxisCount: columns,
-      mainAxisStride: tile + labelExtent + Space.sm,
-      crossAxisStride: tile + spacing,
-      childMainAxisExtent: tile + labelExtent,
-      childCrossAxisExtent: tile,
+      crossAxisCount: m.columns,
+      mainAxisStride: m.stride,
+      crossAxisStride: m.tile + Space.md,
+      childMainAxisExtent: m.tile + coverLabelExtent(scaler),
+      childCrossAxisExtent: m.tile,
       reverseCrossAxis: axisDirectionIsReversed(constraints.crossAxisDirection),
     );
   }
 
   @override
   bool shouldRelayout(_ArtworkGridDelegate oldDelegate) =>
-      oldDelegate.labelExtent != labelExtent;
+      oldDelegate.scaler != scaler || oldDelegate.maxTileWidth != maxTileWidth;
 }
 
 /// Asks for confirmation before a destructive action. Returns true on confirm.

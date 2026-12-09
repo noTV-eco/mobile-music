@@ -3,14 +3,12 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/app_strings.dart';
 import '../models/music_models.dart';
 import '../theme.dart';
-import 'artwork_image.dart';
 import 'home_tab.dart' show Shelf;
-import 'library_tab.dart' show PinnedBar, pillBarExtent;
 import 'music_widgets.dart';
 import 'state_views.dart';
 
-/// Search: pinned field with live results, recent searches, a top result,
-/// and results grouped by kind with filter pills.
+/// Search: field with live results, recent searches, a top result, and
+/// results grouped by kind with text filters.
 class SearchView extends StatefulWidget {
   const SearchView({
     super.key,
@@ -86,50 +84,30 @@ class _SearchViewState extends State<SearchView> {
   }
 
   Widget _field(ThemeData theme) {
-    final cs = theme.colorScheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: Space.lg),
+      padding: const EdgeInsets.fromLTRB(
+        Space.lg,
+        Space.xs,
+        Space.lg,
+        Space.sm,
+      ),
       child: ValueListenableBuilder<TextEditingValue>(
         valueListenable: widget.controller,
         builder: (context, value, _) => TextField(
           controller: widget.controller,
           textInputAction: TextInputAction.search,
           autocorrect: false,
-          style: theme.textTheme.bodyLarge?.copyWith(
-            fontWeight: FontWeight.w600,
-          ),
           decoration: InputDecoration(
             hintText: s.tr('search_hint'),
-            filled: true,
-            fillColor: cs.surfaceContainerHigh,
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(Radii.pill),
-              borderSide: BorderSide.none,
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(Radii.pill),
-              borderSide: BorderSide(color: cs.primary, width: 2),
-            ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: Space.lg,
-              vertical: Space.md + 2,
-            ),
-            prefixIcon: Padding(
-              padding: const EdgeInsets.only(left: Space.xs),
-              child: AnimatedSwitcher(
-                duration: Motion.fast,
-                child: widget.searching
-                    ? const Padding(
-                        key: ValueKey('busy'),
-                        padding: EdgeInsets.all(14),
-                        child: SizedBox.square(
-                          dimension: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2.2),
-                        ),
-                      )
-                    : const Icon(Icons.search_rounded, key: ValueKey('idle')),
-              ),
-            ),
+            prefixIcon: widget.searching
+                ? const Padding(
+                    padding: EdgeInsets.all(14),
+                    child: SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  )
+                : const Icon(Icons.search_rounded),
             suffixIcon: value.text.isEmpty
                 ? null
                 : IconButton(
@@ -145,19 +123,14 @@ class _SearchViewState extends State<SearchView> {
     );
   }
 
-  double _fieldExtent(TextScaler scaler) {
-    final text = scaler.scale(16) * 1.5 + (Space.md + 2) * 2;
-    return (text > 52 ? text : 52) + Space.md * 2;
-  }
-
-  List<Widget> _recentSlivers(ThemeData theme) {
+  List<Widget> _recentSlivers() {
     if (widget.recent.isEmpty) {
       return [
         SliverFillRemaining(
           hasScrollBody: false,
           child: StatusView(
             scrollable: false,
-            icon: Icons.manage_search_rounded,
+            icon: Icons.search_rounded,
             title: s.tr('search_prompt'),
             message: s.tr('search_prompt_sub'),
           ),
@@ -172,8 +145,8 @@ class _SearchViewState extends State<SearchView> {
           onAction: widget.onClearRecent,
           padding: const EdgeInsets.fromLTRB(
             Space.lg,
-            Space.lg,
-            Space.sm,
+            Space.md,
+            Space.xs,
             Space.xs,
           ),
         ),
@@ -182,99 +155,20 @@ class _SearchViewState extends State<SearchView> {
         itemCount: widget.recent.length,
         itemBuilder: (_, i) {
           final q = widget.recent[i];
-          return FadeSlideIn(
-            index: i,
-            child: ListTile(
-              leading: const Icon(Icons.history_rounded),
-              title: Text(q, maxLines: 1, overflow: TextOverflow.ellipsis),
-              trailing: const Icon(Icons.north_west_rounded, size: 18),
-              onTap: () {
-                widget.controller.text = q;
-                widget.onSubmitted(q);
-              },
-            ),
+          return ListTile(
+            leading: const Icon(Icons.history_rounded),
+            title: Text(q, maxLines: 1, overflow: TextOverflow.ellipsis),
+            onTap: () {
+              widget.controller.text = q;
+              widget.onSubmitted(q);
+            },
           );
         },
       ),
     ];
   }
 
-  Widget _topCard(ThemeData theme, MusicTrack t) {
-    final cs = theme.colorScheme;
-    final kindLabel = s.tr('kind_${t.normalizedKind}');
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: Space.lg),
-      child: Pressable(
-        onTap: () => widget.onOpen(t),
-        onLongPress: () => widget.onMenu(t),
-        longPressHint: s.tr('more_options'),
-        borderRadius: BorderRadius.circular(Radii.lg),
-        child: Container(
-          padding: const EdgeInsets.all(Space.md),
-          decoration: BoxDecoration(
-            color: cs.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(Radii.lg),
-          ),
-          child: Row(
-            children: [
-              ArtworkImage(
-                url: t.sizedArtwork(240),
-                seed: t.title,
-                width: 88,
-                height: 88,
-                borderRadius: Radii.md,
-                circular: t.isArtist,
-                fallbackIcon: kindIcon(t.normalizedKind),
-              ),
-              const SizedBox(width: Space.lg),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      t.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleLarge,
-                    ),
-                    const SizedBox(height: Space.xs),
-                    Text(
-                      [
-                        kindLabel,
-                        if (t.artist.isNotEmpty && !t.isArtist) t.artist,
-                      ].join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: Space.sm),
-              Container(
-                width: 48,
-                height: 48,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: Ember.gradient,
-                ),
-                child: Icon(
-                  t.isCollection && !t.isStation
-                      ? Icons.arrow_forward_rounded
-                      : Icons.play_arrow_rounded,
-                  color: Colors.white,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  List<Widget> _resultSlivers(ThemeData theme) {
+  List<Widget> _resultSlivers() {
     final scaler = MediaQuery.textScalerOf(context);
     final kinds = [
       'all',
@@ -282,36 +176,27 @@ class _SearchViewState extends State<SearchView> {
         if (_of(k).isNotEmpty) k,
     ];
     final filter = kinds.contains(_filter) ? _filter : 'all';
-    final pills = SliverToBoxAdapter(
-      child: SizedBox(
-        height: pillBarExtent(scaler),
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: PillSegments<String>(
-            values: kinds,
-            selected: filter,
-            labelOf: (k) => s.tr(k == 'all' ? 'filter_all' : k),
-            onSelected: (k) => setState(() => _filter = k),
-          ),
-        ),
+    final tabs = SliverToBoxAdapter(
+      child: TextTabs<String>(
+        values: kinds,
+        selected: filter,
+        labelOf: (k) => s.tr(k == 'all' ? 'filter_all' : k),
+        onSelected: (k) => setState(() => _filter = k),
       ),
     );
 
     if (filter != 'all') {
       final items = _of(filter);
       return [
-        pills,
+        tabs,
         if (filter == 'songs')
           SliverList.builder(
             itemCount: items.length,
-            itemBuilder: (_, i) => FadeSlideIn(
-              index: i,
-              child: TrackRow(
-                track: items[i],
-                strings: s,
-                onTap: () => widget.onOpen(items[i]),
-                onMenu: () => widget.onMenu(items[i]),
-              ),
+            itemBuilder: (_, i) => TrackRow(
+              track: items[i],
+              strings: s,
+              onTap: () => widget.onOpen(items[i]),
+              onMenu: () => widget.onMenu(items[i]),
             ),
           )
         else
@@ -320,15 +205,11 @@ class _SearchViewState extends State<SearchView> {
             sliver: SliverGrid.builder(
               gridDelegate: trackGridDelegate(scaler),
               itemCount: items.length,
-              itemBuilder: (_, i) => FadeSlideIn(
-                index: i,
-                child: TrackCard(
-                  track: items[i],
-                  strings: s,
-                  showKind: false,
-                  onTap: () => widget.onOpen(items[i]),
-                  onLongPress: () => widget.onMenu(items[i]),
-                ),
+              itemBuilder: (_, i) => TrackCard(
+                track: items[i],
+                strings: s,
+                onTap: () => widget.onOpen(items[i]),
+                onLongPress: () => widget.onMenu(items[i]),
               ),
             ),
           ),
@@ -337,13 +218,6 @@ class _SearchViewState extends State<SearchView> {
 
     final top = _topResult();
     final songs = _of('songs');
-    Widget shelf(String kind) => Shelf(
-      tracks: _of(kind),
-      strings: s,
-      onOpen: widget.onOpen,
-      onMenu: widget.onMenu,
-      cardWidth: 140,
-    );
     SliverToBoxAdapter header(String kind) => SliverToBoxAdapter(
       child: SectionHeader(
         title: s.tr(kind),
@@ -352,40 +226,56 @@ class _SearchViewState extends State<SearchView> {
       ),
     );
     return [
-      pills,
+      tabs,
       if (top != null) ...[
         SliverToBoxAdapter(
           child: SectionHeader(
             title: s.tr('top_result'),
             padding: const EdgeInsets.fromLTRB(
               Space.lg,
-              Space.sm,
-              Space.sm,
-              Space.sm,
+              Space.md,
+              Space.xs,
+              Space.xs,
             ),
           ),
         ),
-        SliverToBoxAdapter(child: FadeSlideIn(child: _topCard(theme, top))),
+        SliverToBoxAdapter(
+          child: RecordRow(
+            track: top,
+            strings: s,
+            coverSize: 80,
+            subtitle: [
+              s.tr('kind_${top.normalizedKind}'),
+              if (top.artist.isNotEmpty && !top.isArtist) top.artist,
+            ].join(', '),
+            onTap: () => widget.onOpen(top),
+            onMenu: () => widget.onMenu(top),
+          ),
+        ),
       ],
       if (songs.isNotEmpty) ...[
         header('songs'),
         SliverList.builder(
           itemCount: songs.length < 5 ? songs.length : 5,
-          itemBuilder: (_, i) => FadeSlideIn(
-            index: i + 1,
-            child: TrackRow(
-              track: songs[i],
-              strings: s,
-              onTap: () => widget.onOpen(songs[i]),
-              onMenu: () => widget.onMenu(songs[i]),
-            ),
+          itemBuilder: (_, i) => TrackRow(
+            track: songs[i],
+            strings: s,
+            onTap: () => widget.onOpen(songs[i]),
+            onMenu: () => widget.onMenu(songs[i]),
           ),
         ),
       ],
       for (final k in const ['artists', 'albums', 'playlists'])
         if (_of(k).isNotEmpty) ...[
           header(k),
-          SliverToBoxAdapter(child: FadeSlideIn(index: 2, child: shelf(k))),
+          SliverToBoxAdapter(
+            child: Shelf(
+              tracks: _of(k),
+              strings: s,
+              onOpen: widget.onOpen,
+              onMenu: widget.onMenu,
+            ),
+          ),
         ],
     ];
   }
@@ -398,7 +288,7 @@ class _SearchViewState extends State<SearchView> {
     final results = widget.results;
     final List<Widget> body;
     if (noQuery) {
-      body = _recentSlivers(theme);
+      body = _recentSlivers();
     } else if (widget.error != null && (results == null || results.isEmpty)) {
       body = [
         SliverFillRemaining(
@@ -428,32 +318,34 @@ class _SearchViewState extends State<SearchView> {
         ),
       ];
     } else {
-      body = _resultSlivers(theme);
+      body = _resultSlivers();
     }
 
     return SafeArea(
       bottom: false,
-      child: RefreshIndicator(
-        onRefresh: widget.onRefresh,
-        notificationPredicate: (n) => !noQuery && n.depth == 0,
-        child: CustomScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          slivers: [
-            SliverToBoxAdapter(child: LargeTitle(title: s.tr('tab_search'))),
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: PinnedBar(
-                extent: _fieldExtent(media.textScaler),
-                child: _field(theme),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LargeTitle(title: s.tr('tab_search')),
+          _field(theme),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: widget.onRefresh,
+              notificationPredicate: (n) => !noQuery && n.depth == 0,
+              child: CustomScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                slivers: [
+                  ...body,
+                  SliverToBoxAdapter(
+                    child: SizedBox(height: media.padding.bottom + Space.lg),
+                  ),
+                ],
               ),
             ),
-            ...body,
-            SliverToBoxAdapter(
-              child: SizedBox(height: media.padding.bottom + Space.lg),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

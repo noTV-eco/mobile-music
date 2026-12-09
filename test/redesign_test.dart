@@ -6,9 +6,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:noemt_music/l10n/app_strings.dart';
 import 'package:noemt_music/models/music_models.dart';
 import 'package:noemt_music/theme.dart';
-import 'package:noemt_music/ui/artwork_image.dart';
 import 'package:noemt_music/ui/artwork_palette.dart';
 import 'package:noemt_music/ui/home_tab.dart';
+import 'package:noemt_music/ui/library_tab.dart';
 import 'package:noemt_music/ui/mini_player.dart';
 import 'package:noemt_music/ui/music_widgets.dart';
 
@@ -23,6 +23,11 @@ Uint8List _pixels(List<(int, int, int, int)> colors, {int each = 100}) {
   }
   return out.toBytes();
 }
+
+Widget _app(Widget child, {ThemeData? theme}) => MaterialApp(
+  theme: theme ?? NoemtTheme.light(),
+  home: Scaffold(body: child),
+);
 
 void main() {
   group('dominantColorFromRgba', () {
@@ -53,45 +58,110 @@ void main() {
     });
   });
 
-  test('player accent stays bright and backdrop stays deep', () {
-    const navy = Color(0xFF102040);
+  group('sleeveGround', () {
+    test('text on any artwork ground reaches AA contrast', () {
+      for (var hue = 0.0; hue < 360; hue += 15) {
+        for (final l in [0.2, 0.45, 0.5, 0.55, 0.8]) {
+          final art = HSLColor.fromAHSL(1, hue, 0.9, l).toColor();
+          final g = NoemtTheme.sleeveGround(art);
+          expect(g.contrast, greaterThanOrEqualTo(4.5), reason: '$art');
+          expect(g.on, anyOf(Colors.white, Colors.black));
+        }
+      }
+    });
+
+    test('keeps the hue and picks the readable text colour', () {
+      final navy = NoemtTheme.sleeveGround(const Color(0xFF102040));
+      expect(navy.on, Colors.white);
+      expect(HSLColor.fromColor(navy.ground).hue, closeTo(220, 2));
+      final lemon = NoemtTheme.sleeveGround(const Color(0xFFF4E04D));
+      expect(lemon.on, Colors.black);
+    });
+
+    test('the ground sits apart from the artwork colour', () {
+      const art = Color(0xFF2E7D5B);
+      final g = NoemtTheme.sleeveGround(art);
+      final d =
+          (HSLColor.fromColor(g.ground).lightness -
+                  HSLColor.fromColor(art).lightness)
+              .abs();
+      expect(d, greaterThanOrEqualTo(NoemtTheme.minArtworkOffset - 0.001));
+    });
+
+    test('no artwork gives a neutral grey ground', () {
+      final g = NoemtTheme.sleeveGround(null);
+      expect(HSLColor.fromColor(g.ground).saturation, 0);
+      expect(g.contrast, greaterThanOrEqualTo(4.5));
+    });
+
+    test('ground themes are cached and use the text colour throughout', () {
+      final g = NoemtTheme.sleeveGround(const Color(0xFF102040));
+      final t = NoemtTheme.onGround(g);
+      expect(identical(t, NoemtTheme.onGround(g)), isTrue);
+      expect(t.colorScheme.surface, g.ground);
+      expect(t.colorScheme.onSurface, g.on);
+      expect(t.colorScheme.primary, g.on);
+    });
+  });
+
+  test('accent passes AA for button text and as text on the ground', () {
+    final light = NoemtTheme.light().colorScheme;
+    final dark = NoemtTheme.dark().colorScheme;
+    expect(contrastRatio(light.primary, light.onPrimary), greaterThan(4.5));
+    expect(contrastRatio(light.primary, light.surface), greaterThan(4.5));
+    expect(contrastRatio(dark.primary, dark.onPrimary), greaterThan(4.5));
+    expect(contrastRatio(dark.primary, dark.surface), greaterThan(4.5));
     expect(
-      HSLColor.fromColor(NoemtTheme.playerAccent(navy)).lightness,
-      closeTo(0.72, 0.01),
+      contrastRatio(light.onSurfaceVariant, light.surface),
+      greaterThan(4.5),
     );
     expect(
-      HSLColor.fromColor(NoemtTheme.backdropFrom(navy)).lightness,
-      closeTo(0.2, 0.01),
-    );
-    // Grey artwork gets the warm brand accent instead of a muddy grey.
-    expect(
-      NoemtTheme.playerAccent(const Color(0xFF808080)),
-      const Color(0xFFFF8A73),
-    );
-    expect(
-      identical(NoemtTheme.player(navy), NoemtTheme.player(navy)),
-      isTrue,
-      reason: 'player themes are cached per tint',
+      contrastRatio(dark.onSurfaceVariant, dark.surface),
+      greaterThan(4.5),
     );
   });
 
-  test('greeting follows the time of day', () {
-    expect(greetingKey(DateTime(2026, 1, 1, 7)), 'greeting_morning');
-    expect(greetingKey(DateTime(2026, 1, 1, 13)), 'greeting_afternoon');
-    expect(greetingKey(DateTime(2026, 1, 1, 20)), 'greeting_evening');
-    expect(greetingKey(DateTime(2026, 1, 1, 2)), 'greeting_night');
+  group('library index', () {
+    test('letters fold accents and send the rest to #', () {
+      expect(indexLetter('Ärzte'), 'A');
+      expect(indexLetter('ölig'), 'O');
+      expect(indexLetter('  zebra'), 'Z');
+      expect(indexLetter('99 Luftballons'), '#');
+      expect(indexLetter(''), '#');
+    });
+
+    test('positions point at the first item of each letter', () {
+      final items = [
+        for (final t in ['Alpha', 'Apex', 'Bravo', '7 Rings', 'Bongo'])
+          MusicTrack(id: t, title: t),
+      ];
+      expect(letterPositions(items), {'A': 0, 'B': 2, '#': 3});
+    });
+
+    testWidgets('tapping a letter jumps to its first item', (tester) async {
+      final jumps = <int>[];
+      await tester.pumpWidget(
+        _app(
+          Align(
+            alignment: Alignment.centerRight,
+            child: SizedBox(
+              height: 400,
+              child: AlphabetIndex(
+                positions: const {'A': 0, 'M': 40, '#': 90},
+                strings: en,
+                onLetter: jumps.add,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('M'));
+      expect(jumps, [40]);
+      expect(find.bySemanticsLabel('Jump to #'), findsOneWidget);
+    });
   });
 
-  test('generative covers are stable per seed and differ between seeds', () {
-    final a = GenerativeCover.colorsFor('Coastlines', Brightness.dark);
-    expect(GenerativeCover.colorsFor('Coastlines', Brightness.dark), a);
-    expect(
-      GenerativeCover.colorsFor('Wild Honey', Brightness.dark),
-      isNot(equals(a)),
-    );
-  });
-
-  testWidgets('dock switches tabs and exposes labels as tooltips', (
+  testWidgets('tab bar switches destinations and marks the selection', (
     tester,
   ) async {
     var selected = 0;
@@ -100,11 +170,8 @@ void main() {
         theme: NoemtTheme.dark(),
         home: StatefulBuilder(
           builder: (context, setState) => Scaffold(
-            bottomNavigationBar: MusicDock(
-              items: const [
-                NavItem(Icons.home_outlined, Icons.home_rounded, 'Home'),
-                NavItem(Icons.search, Icons.search, 'Search'),
-              ],
+            bottomNavigationBar: MusicTabBar(
+              labels: const ['Home', 'Search'],
               selected: selected,
               onSelect: (i) => setState(() => selected = i),
             ),
@@ -112,56 +179,64 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Home'), findsOneWidget, reason: 'selected shows label');
-    expect(find.text('Search'), findsNothing);
-    await tester.tap(find.byTooltip('Search'));
+    final semantics = tester.ensureSemantics();
+    expect(
+      tester.getSemantics(find.text('Home')),
+      isSemantics(isSelected: true, isButton: true),
+    );
+    await tester.tap(find.text('Search'));
     await tester.pumpAndSettle();
     expect(selected, 1);
-    expect(find.text('Search'), findsOneWidget);
+    expect(
+      tester.getSemantics(find.text('Search')),
+      isSemantics(isSelected: true, isButton: true),
+    );
+    semantics.dispose();
   });
 
-  testWidgets('quick picks page songs in columns and open on tap', (
+  testWidgets('home ranks the top songs and offers "Show all" for more', (
     tester,
   ) async {
     final opened = <String>[];
-    final tracks = [
-      for (var i = 0; i < 6; i++) MusicTrack(id: 't$i', title: 'Song $i'),
+    final seeAll = <String>[];
+    final songs = [
+      for (var i = 0; i < 8; i++) MusicTrack(id: 't$i', title: 'Song $i'),
     ];
     await tester.pumpWidget(
-      MaterialApp(
-        theme: NoemtTheme.light(),
-        home: Scaffold(
-          body: QuickPicks(
-            tracks: tracks,
-            strings: en,
-            onOpen: (t) => opened.add(t.id),
-            onMenu: (_) {},
-          ),
+      _app(
+        HomeFeed(
+          strings: en,
+          songs: songs,
+          albums: const [],
+          playlists: const [],
+          loading: false,
+          error: null,
+          onRefresh: () async {},
+          onOpen: (t) => opened.add(t.id),
+          onMenu: (_) {},
+          onSeeAll: (title, _) => seeAll.add(title),
         ),
       ),
     );
-    await tester.pumpAndSettle();
-    expect(find.byType(TrackRow), findsNWidgets(6));
+    expect(find.byType(TrackRow), findsNWidgets(HomeFeed.songCount));
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('5'), findsOneWidget);
     await tester.tap(find.text('Song 1'));
     expect(opened, ['t1']);
+    await tester.tap(find.text(en.tr('see_all')));
+    expect(seeAll, [en.tr('top_songs')]);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('gradient button is disabled while busy', (tester) async {
+  testWidgets('primary button is disabled while busy', (tester) async {
     var taps = 0;
-    Widget build(bool busy) => MaterialApp(
-      home: Scaffold(
-        body: Center(
-          child: GradientButton(
-            label: 'Go',
-            busy: busy,
-            onPressed: () => taps++,
-          ),
-        ),
+    Widget build(bool busy) => _app(
+      Center(
+        child: PrimaryButton(label: 'Go', busy: busy, onPressed: () => taps++),
       ),
     );
     await tester.pumpWidget(build(true));
-    await tester.tap(find.byType(GradientButton));
+    await tester.tap(find.byType(PrimaryButton));
     expect(taps, 0);
     await tester.pumpWidget(build(false));
     await tester.pumpAndSettle();

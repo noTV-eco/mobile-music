@@ -17,8 +17,6 @@ import '../models/music_models.dart';
 import '../services/music_audio_handler.dart';
 import '../theme.dart';
 import 'account_tab.dart';
-import 'artwork_palette.dart';
-import 'brand.dart';
 import 'home_tab.dart';
 import 'library_tab.dart';
 import 'mini_player.dart';
@@ -27,7 +25,7 @@ import 'playback_clock.dart';
 import 'search_tab.dart';
 import 'state_views.dart';
 
-export 'mini_player.dart' show MiniPlayer, MusicDock, MusicRail;
+export 'mini_player.dart' show MiniPlayer, MusicTabBar, MusicSideNav;
 export 'music_widgets.dart' show TrackCard, TrackRow;
 
 class MusicHomeShell extends StatefulWidget {
@@ -50,8 +48,7 @@ class MusicHomeShell extends StatefulWidget {
   State<MusicHomeShell> createState() => _MusicHomeShellState();
 }
 
-class _MusicHomeShellState extends State<MusicHomeShell>
-    with SingleTickerProviderStateMixin {
+class _MusicHomeShellState extends State<MusicHomeShell> {
   int _tab = 0;
   AppleState _state = const AppleState();
   List<MusicTrack> _chartSongs = const [];
@@ -61,8 +58,6 @@ class _MusicHomeShellState extends State<MusicHomeShell>
   SearchResults? _searchResults;
   final List<String> _recentSearches = [];
   Timer? _searchDebounce;
-  final ValueNotifier<Color?> _tint = ValueNotifier(null);
-  String _tintUrl = '';
   final _searchCtrl = TextEditingController();
   AppleLiveSocket? _ws;
   late final AppStrings strings = AppStrings.forSessionLanguage(
@@ -93,21 +88,8 @@ class _MusicHomeShellState extends State<MusicHomeShell>
     if (visibilityChanged) setState(() {});
     _liveState.value = st;
     _clock.update(st);
-    _updateTint(st.sizedArtwork(120));
     final handler = MusicNotifications.instance.audioHandler;
     if (handler?.localAudioActive == true) handler?.syncState(st);
-  }
-
-  void _updateTint(String url) {
-    if (url == _tintUrl) return;
-    _tintUrl = url;
-    if (url.isEmpty) {
-      _tint.value = null;
-      return;
-    }
-    ArtworkPalette.dominant(url).then((c) {
-      if (mounted && _tintUrl == url) _tint.value = c;
-    });
   }
 
   void _toast(String message) {
@@ -444,9 +426,6 @@ class _MusicHomeShellState extends State<MusicHomeShell>
     onRefresh: _loadInitial,
     onOpen: _openItem,
     onMenu: _openMenu,
-    tint: _tint,
-    accountLabel: widget.session.email ?? '',
-    onAccount: () => _selectTab(3),
     onSeeAll: _openShelf,
   );
 
@@ -548,46 +527,25 @@ class _MusicHomeShellState extends State<MusicHomeShell>
 
   Widget _miniPlayer() => ValueListenableBuilder<AppleState>(
     valueListenable: _liveState,
-    builder: (context, st, _) => AnimatedSwitcher(
+    builder: (context, st, _) => AnimatedSize(
       duration: Motion.medium,
-      switchInCurve: Motion.curve,
-      transitionBuilder: (child, a) => SizeTransition(
-        sizeFactor: a,
-        alignment: Alignment.bottomCenter,
-        child: FadeTransition(
-          opacity: a,
-          child: SlideTransition(
-            position: Tween(
-              begin: const Offset(0, 0.4),
-              end: Offset.zero,
-            ).animate(a),
-            child: child,
-          ),
-        ),
-      ),
+      curve: Motion.curve,
+      alignment: Alignment.bottomCenter,
       child: st.title.isEmpty
-          ? const SizedBox(width: double.infinity, key: ValueKey('none'))
-          : Padding(
-              key: const ValueKey('mini'),
-              padding: const EdgeInsets.only(bottom: Space.sm),
-              child: ValueListenableBuilder<Color?>(
-                valueListenable: _tint,
-                builder: (context, tint, _) => MiniPlayer(
-                  state: st,
-                  clock: _clock,
-                  strings: strings,
-                  tint: tint,
-                  onOpen: _openNowPlaying,
-                  onTogglePlay: () {
-                    primaryHaptic();
-                    _run(widget.api.togglePlay);
-                  },
-                  onNext: () {
-                    tapHaptic();
-                    _run(() => widget.api.skip(1));
-                  },
-                ),
-              ),
+          ? const SizedBox(width: double.infinity)
+          : MiniPlayer(
+              state: st,
+              clock: _clock,
+              strings: strings,
+              onOpen: _openNowPlaying,
+              onTogglePlay: () {
+                primaryHaptic();
+                _run(widget.api.togglePlay);
+              },
+              onNext: () {
+                tapHaptic();
+                _run(() => widget.api.skip(1));
+              },
             ),
     ),
   );
@@ -597,14 +555,7 @@ class _MusicHomeShellState extends State<MusicHomeShell>
     tapHaptic();
     FocusScope.of(context).unfocus();
     setState(() => _tab = i);
-    _tabFade.forward(from: 0);
   }
-
-  late final AnimationController _tabFade = AnimationController(
-    vsync: this,
-    duration: Motion.medium,
-    value: 1,
-  );
 
   @override
   void dispose() {
@@ -623,44 +574,26 @@ class _MusicHomeShellState extends State<MusicHomeShell>
     handler?.onSeekRequested = null;
     _searchCtrl.dispose();
     _searchDebounce?.cancel();
-    _tint.dispose();
-    _tabFade.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final media = MediaQuery.of(context);
-    final width = media.size.width;
+    final width = MediaQuery.sizeOf(context).width;
     final isTablet = width >= 600;
     // Large tablets / landscape: a persistent player panel replaces the mini player.
     final sidePanel = width >= 1100 && _state.title.isNotEmpty;
-    final navItems = [
-      NavItem(Icons.home_outlined, Icons.home_rounded, strings.tr('tab_home')),
-      NavItem(
-        Icons.library_music_outlined,
-        Icons.library_music_rounded,
-        strings.tr('tab_library'),
-      ),
-      NavItem(
-        Icons.search_rounded,
-        Icons.manage_search_rounded,
-        strings.tr('tab_search'),
-      ),
-      NavItem(
-        Icons.account_circle_outlined,
-        Icons.account_circle_rounded,
-        strings.tr('tab_account'),
-      ),
+    final labels = [
+      strings.tr('tab_home'),
+      strings.tr('tab_library'),
+      strings.tr('tab_search'),
+      strings.tr('tab_account'),
     ];
 
-    final tabs = FadeTransition(
-      opacity: CurvedAnimation(parent: _tabFade, curve: Curves.easeOut),
-      child: IndexedStack(
-        index: _tab,
-        children: [_homeTab(), _libraryTab(), _searchTab(), _accountTab()],
-      ),
+    final tabs = IndexedStack(
+      index: _tab,
+      children: [_homeTab(), _libraryTab(), _searchTab(), _accountTab()],
     );
 
     final overlay =
@@ -677,47 +610,36 @@ class _MusicHomeShellState extends State<MusicHomeShell>
       return AnnotatedRegion<SystemUiOverlayStyle>(
         value: overlay,
         child: Scaffold(
-          extendBody: true,
           body: tabs,
-          bottomNavigationBar: _BottomChrome(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _miniPlayer(),
-                MusicDock(
-                  items: navItems,
-                  selected: _tab,
-                  onSelect: _selectTab,
-                ),
-              ],
-            ),
+          bottomNavigationBar: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _miniPlayer(),
+              MusicTabBar(labels: labels, selected: _tab, onSelect: _selectTab),
+            ],
           ),
         ),
       );
     }
 
-    // Tablet: rail on the left, floating mini player over the content (or a
-    // persistent player panel on the right when there is room).
-    final miniSpace = !sidePanel && _state.title.isNotEmpty
-        ? MiniPlayer.extent(media.textScaler) + Space.sm + Space.lg
-        : 0.0;
-    final content = Stack(
+    // Tablet: text navigation in a left column, the mini player docked at
+    // the bottom of the content (or a persistent player panel on the right).
+    final content = Column(
       children: [
-        MediaQuery(
-          data: media.copyWith(
-            padding: media.padding.copyWith(
-              left: 0,
-              bottom: media.padding.bottom + miniSpace,
-            ),
+        Expanded(
+          child: MediaQuery.removePadding(
+            context: context,
+            removeLeft: true,
+            removeBottom: !sidePanel && _state.title.isNotEmpty,
+            child: tabs,
           ),
-          child: tabs,
         ),
         if (!sidePanel)
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: _BottomChrome(maxWidth: 720, child: _miniPlayer()),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: NoemtTheme.raised(theme.brightness),
+            ),
+            child: SafeArea(top: false, left: false, child: _miniPlayer()),
           ),
       ],
     );
@@ -727,71 +649,28 @@ class _MusicHomeShellState extends State<MusicHomeShell>
         body: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            MusicRail(
-              items: navItems,
+            MusicSideNav(
+              title: strings.tr('app_name'),
+              labels: labels,
               selected: _tab,
               onSelect: _selectTab,
-              leading: const BrandLogo(size: 44),
             ),
             Expanded(child: content),
             if (sidePanel)
               SizedBox(
                 width: 400,
-                child: ValueListenableBuilder<Color?>(
-                  valueListenable: _tint,
-                  builder: (context, tint, _) => NowPlayingView(
-                    key: const ValueKey('side-player'),
-                    api: widget.api,
-                    state: _state,
-                    liveState: _liveState,
-                    strings: strings,
-                    localAudio: _localAudio,
-                    onToggleAudioStream: () => _run(_toggleAudioStream),
-                    embedded: true,
-                  ),
+                child: NowPlayingView(
+                  key: const ValueKey('side-player'),
+                  api: widget.api,
+                  state: _state,
+                  liveState: _liveState,
+                  strings: strings,
+                  localAudio: _localAudio,
+                  onToggleAudioStream: () => _run(_toggleAudioStream),
+                  embedded: true,
                 ),
               ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Bottom area holding the mini player and dock: a soft scrim so floating
-/// elements stay legible over scrolling artwork, plus safe-area padding.
-class _BottomChrome extends StatelessWidget {
-  const _BottomChrome({required this.child, this.maxWidth = 640});
-  final Widget child;
-  final double maxWidth;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final bg = theme.scaffoldBackgroundColor;
-    final bottom = MediaQuery.paddingOf(context).bottom;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [bg.withValues(alpha: 0), bg.withValues(alpha: 0.92)],
-          stops: const [0, 0.6],
-        ),
-      ),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          Space.md,
-          Space.lg,
-          Space.md,
-          bottom > 0 ? bottom : Space.md,
-        ),
-        child: Center(
-          heightFactor: 1,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: maxWidth),
-            child: child,
-          ),
         ),
       ),
     );
