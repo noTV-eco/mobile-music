@@ -11,6 +11,7 @@ import '../models/music_models.dart';
 import '../services/music_audio_handler.dart';
 import '../theme.dart';
 import 'artwork_image.dart';
+import 'artwork_palette.dart';
 import 'playback_clock.dart';
 import 'state_views.dart';
 
@@ -73,6 +74,10 @@ class _NowPlayingViewState extends State<NowPlayingView> {
   bool _loadingLyrics = false;
   double? _dragPosition;
   int _lyricsGeneration = 0;
+
+  /// The immersive player theme. Helpers that build with the State's own
+  /// context (which sits above the Theme override) must read this instead.
+  ThemeData _theme = NoemtTheme.player(null);
 
   String tr(String key, [Map<String, Object?> p = const {}]) =>
       widget.strings.tr(key, p);
@@ -162,20 +167,27 @@ class _NowPlayingViewState extends State<NowPlayingView> {
 
   Widget _artwork(double size) {
     final st = _state;
+    final glow = _theme.colorScheme.primary;
     return Hero(
       tag: kNowPlayingArtHero,
       child: AnimatedScale(
-        scale: st.playing || !st.hasSong ? 1 : 0.9,
+        scale: st.playing || !st.hasSong ? 1 : 0.86,
         duration: Motion.slow,
-        curve: Motion.curve,
-        child: DecoratedBox(
+        curve: Motion.emphasized,
+        child: AnimatedContainer(
+          duration: Motion.slow,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(Radii.lg),
+            borderRadius: BorderRadius.circular(Radii.xl),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.28),
-                blurRadius: 32,
-                offset: const Offset(0, 14),
+                color: Colors.black.withValues(alpha: 0.45),
+                blurRadius: 40,
+                offset: const Offset(0, 22),
+              ),
+              BoxShadow(
+                color: glow.withValues(alpha: st.playing ? 0.28 : 0.1),
+                blurRadius: 60,
+                spreadRadius: -6,
               ),
             ],
           ),
@@ -184,9 +196,10 @@ class _NowPlayingViewState extends State<NowPlayingView> {
             child: ArtworkImage(
               key: ValueKey(st.artwork),
               url: st.sizedArtwork(600),
+              seed: st.title,
               width: size,
               height: size,
-              borderRadius: Radii.lg,
+              borderRadius: Radii.xl,
             ),
           ),
         ),
@@ -196,32 +209,52 @@ class _NowPlayingViewState extends State<NowPlayingView> {
 
   Widget _titles(ThemeData theme) {
     final st = _state;
-    final sub = [st.artist, st.album].where((x) => x.isNotEmpty).join(' — ');
-    return AnimatedSwitcher(
-      duration: Motion.medium,
-      child: Column(
-        key: ValueKey('${st.title}|$sub'),
-        children: [
-          Text(
-            st.title.isNotEmpty ? st.title : tr('nothing_playing'),
-            style: theme.textTheme.titleLarge,
-            textAlign: TextAlign.center,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+    final sub = [st.artist, st.album].where((x) => x.isNotEmpty).join(' · ');
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+      child: AnimatedSwitcher(
+        duration: Motion.medium,
+        transitionBuilder: (child, a) => FadeTransition(
+          opacity: a,
+          child: SlideTransition(
+            position: Tween(
+              begin: const Offset(0.05, 0),
+              end: Offset.zero,
+            ).animate(a),
+            child: child,
           ),
-          if (sub.isNotEmpty) ...[
-            const SizedBox(height: Space.xs),
-            Text(
-              sub,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+        ),
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.centerLeft,
+          children: [...previous, ?current],
+        ),
+        child: SizedBox(
+          key: ValueKey('${st.title}|$sub'),
+          width: double.infinity,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                st.title.isNotEmpty ? st.title : tr('nothing_playing'),
+                style: theme.textTheme.headlineSmall,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
               ),
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ],
+              if (sub.isNotEmpty) ...[
+                const SizedBox(height: Space.xs),
+                Text(
+                  sub,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: theme.colorScheme.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -257,7 +290,7 @@ class _NowPlayingViewState extends State<NowPlayingView> {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: Space.xl),
+              padding: const EdgeInsets.symmetric(horizontal: Space.lg),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -307,6 +340,11 @@ class _NowPlayingViewState extends State<NowPlayingView> {
             isSelected: st.shuffle,
             icon: const Icon(Icons.shuffle_rounded),
             color: st.shuffle ? cs.primary : cs.onSurfaceVariant,
+            style: st.shuffle
+                ? IconButton.styleFrom(
+                    backgroundColor: cs.primary.withValues(alpha: 0.16),
+                  )
+                : null,
             onPressed: () {
               tapHaptic();
               _run(() => widget.api.setShuffle(!st.shuffle));
@@ -315,7 +353,7 @@ class _NowPlayingViewState extends State<NowPlayingView> {
           const SizedBox(width: Space.sm),
           IconButton(
             tooltip: tr('previous_track'),
-            iconSize: 38,
+            iconSize: 44,
             icon: const Icon(Icons.skip_previous_rounded),
             onPressed: () {
               tapHaptic();
@@ -334,7 +372,7 @@ class _NowPlayingViewState extends State<NowPlayingView> {
           const SizedBox(width: Space.md),
           IconButton(
             tooltip: tr('next_track'),
-            iconSize: 38,
+            iconSize: 44,
             icon: const Icon(Icons.skip_next_rounded),
             onPressed: () {
               tapHaptic();
@@ -349,6 +387,11 @@ class _NowPlayingViewState extends State<NowPlayingView> {
               st.repeat == 2 ? Icons.repeat_one_rounded : Icons.repeat_rounded,
             ),
             color: st.repeat > 0 ? cs.primary : cs.onSurfaceVariant,
+            style: st.repeat > 0
+                ? IconButton.styleFrom(
+                    backgroundColor: cs.primary.withValues(alpha: 0.16),
+                  )
+                : null,
             onPressed: () {
               tapHaptic();
               _run(() => widget.api.setRepeat((st.repeat + 1) % 3));
@@ -396,17 +439,28 @@ class _NowPlayingViewState extends State<NowPlayingView> {
           }
         }
 
+        final cs = Theme.of(context).colorScheme;
         return AnimatedSwitcher(
           duration: Motion.medium,
           child: audio.active && !error
               ? FilledButton.tonalIcon(
                   key: const ValueKey('active'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: cs.primary.withValues(alpha: 0.2),
+                    foregroundColor: cs.primary,
+                    minimumSize: const Size(64, 44),
+                  ),
                   icon: icon,
                   label: Text(label),
                   onPressed: onPressed,
                 )
               : OutlinedButton.icon(
                   key: ValueKey(audio.status),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(
+                      color: cs.onSurface.withValues(alpha: 0.24),
+                    ),
+                  ),
                   icon: icon,
                   label: Text(label),
                   onPressed: onPressed,
@@ -417,14 +471,14 @@ class _NowPlayingViewState extends State<NowPlayingView> {
   }
 
   Widget _controlsColumn(BoxConstraints c) {
-    final theme = Theme.of(context);
+    final theme = _theme;
     final controls = <Widget>[
       _titles(theme),
-      const SizedBox(height: Space.md),
+      const SizedBox(height: Space.lg),
       _seekBar(theme),
       const SizedBox(height: Space.sm),
       _transport(theme),
-      const SizedBox(height: Space.md),
+      const SizedBox(height: Space.lg),
       _audioButton(),
     ];
     // Landscape phone: artwork left, controls right, so nothing scrolls away.
@@ -447,15 +501,15 @@ class _NowPlayingViewState extends State<NowPlayingView> {
     }
     // Artwork shrinks on short screens so the controls stay visible.
     final artSize = [
-      c.maxWidth - Space.xxl * 2,
-      c.maxHeight.isFinite ? c.maxHeight * 0.46 : 420.0,
-      420.0,
-    ].reduce((a, b) => a < b ? a : b).clamp(120.0, 420.0);
+      c.maxWidth - Space.xl * 2,
+      c.maxHeight.isFinite ? c.maxHeight * 0.48 : 440.0,
+      440.0,
+    ].reduce((a, b) => a < b ? a : b).clamp(120.0, 440.0);
     return Padding(
       padding: const EdgeInsets.fromLTRB(
+        Space.xl,
         Space.lg,
-        Space.lg,
-        Space.lg,
+        Space.xl,
         Space.xl,
       ),
       child: Column(
@@ -519,23 +573,36 @@ class _NowPlayingViewState extends State<NowPlayingView> {
     );
   }
 
-  Widget _backdrop(ThemeData theme) {
-    final dark = theme.brightness == Brightness.dark;
+  /// Full-bleed backdrop: artwork colour gradient with a heavily blurred
+  /// copy of the cover on top, fading into a deep tone at the bottom.
+  Widget _backdrop(Color? tint) {
     final url = _state.sizedArtwork(120);
+    final top = NoemtTheme.backdropFrom(tint, lightness: 0.3);
+    final bottom = NoemtTheme.backdropFrom(tint, lightness: 0.07);
     return Positioned.fill(
       child: IgnorePointer(
         child: Stack(
           fit: StackFit.expand,
           children: [
+            AnimatedContainer(
+              duration: Motion.ambient,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [top, bottom],
+                ),
+              ),
+            ),
             AnimatedSwitcher(
-              duration: const Duration(milliseconds: 700),
+              duration: Motion.ambient,
               child: url.isEmpty
                   ? const SizedBox.expand()
                   : Opacity(
                       key: ValueKey(url),
-                      opacity: dark ? 0.55 : 0.4,
+                      opacity: 0.45,
                       child: ImageFiltered(
-                        imageFilter: ImageFilter.blur(sigmaX: 60, sigmaY: 60),
+                        imageFilter: ImageFilter.blur(sigmaX: 70, sigmaY: 70),
                         child: ArtworkImage(url: url, borderRadius: 0),
                       ),
                     ),
@@ -546,11 +613,11 @@ class _NowPlayingViewState extends State<NowPlayingView> {
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: [
-                    theme.scaffoldBackgroundColor.withValues(alpha: 0.35),
-                    theme.scaffoldBackgroundColor.withValues(alpha: 0.85),
-                    theme.scaffoldBackgroundColor,
+                    Colors.black.withValues(alpha: 0.05),
+                    bottom.withValues(alpha: 0.55),
+                    bottom.withValues(alpha: 0.92),
                   ],
-                  stops: const [0, 0.6, 1],
+                  stops: const [0, 0.55, 1],
                 ),
               ),
             ),
@@ -562,7 +629,19 @@ class _NowPlayingViewState extends State<NowPlayingView> {
 
   @override
   Widget build(BuildContext context) {
+    return ArtworkColorBuilder(
+      url: _state.sizedArtwork(120),
+      builder: (context, tint) => Theme(
+        data: NoemtTheme.player(tint),
+        child: Builder(builder: (context) => _buildThemed(context, tint)),
+      ),
+    );
+  }
+
+  Widget _buildThemed(BuildContext context, Color? tint) {
     final theme = Theme.of(context);
+    _theme = theme;
+    final cs = theme.colorScheme;
     return LayoutBuilder(
       builder: (context, c) {
         final isWide = c.maxWidth >= 820;
@@ -576,10 +655,19 @@ class _NowPlayingViewState extends State<NowPlayingView> {
         final panes = isWide
             ? [_lyricsPane(), _queuePane()]
             : [_playerPane(), _lyricsPane(), _queuePane()];
-        final tabBar = TabBar(
-          tabs: tabs,
-          dividerColor: Colors.transparent,
-          isScrollable: false,
+        final tabBar = Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: Space.lg,
+            vertical: Space.xs,
+          ),
+          child: Container(
+            padding: const EdgeInsets.all(Space.xs),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(Radii.pill),
+            ),
+            child: TabBar(tabs: tabs, isScrollable: false),
+          ),
         );
         final tabbed = Column(
           children: [
@@ -599,8 +687,9 @@ class _NowPlayingViewState extends State<NowPlayingView> {
         return DefaultTabController(
           length: tabs.length,
           child: Scaffold(
-            backgroundColor: widget.embedded ? Colors.transparent : null,
-            extendBodyBehindAppBar: false,
+            backgroundColor: widget.embedded
+                ? NoemtTheme.backdropFrom(tint, lightness: 0.1)
+                : Ember.night,
             appBar: widget.embedded
                 ? null
                 : AppBar(
@@ -614,14 +703,17 @@ class _NowPlayingViewState extends State<NowPlayingView> {
                     ),
                     centerTitle: true,
                     title: Text(
-                      tr('now_playing'),
-                      style: theme.textTheme.titleSmall,
+                      tr('now_playing').toUpperCase(),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
                     ),
                   ),
+            extendBodyBehindAppBar: !widget.embedded,
             body: Stack(
               children: [
-                if (!widget.embedded) _backdrop(theme),
-                SafeArea(top: widget.embedded, child: body),
+                _backdrop(tint),
+                SafeArea(child: body),
               ],
             ),
           ),
@@ -651,15 +743,15 @@ class _PlayPauseButton extends StatelessWidget {
         label: tooltip,
         excludeSemantics: true,
         child: Material(
-          color: cs.primary,
+          color: Colors.white,
           shape: const CircleBorder(),
-          elevation: 3,
-          shadowColor: cs.primary.withValues(alpha: 0.5),
+          elevation: 8,
+          shadowColor: cs.primary.withValues(alpha: 0.6),
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: onPressed,
             child: SizedBox.square(
-              dimension: 72,
+              dimension: 78,
               child: AnimatedSwitcher(
                 duration: Motion.fast,
                 transitionBuilder: (child, a) =>
@@ -667,8 +759,8 @@ class _PlayPauseButton extends StatelessWidget {
                 child: Icon(
                   playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
                   key: ValueKey(playing),
-                  size: 40,
-                  color: cs.onPrimary,
+                  size: 44,
+                  color: NoemtTheme.backdropFrom(cs.primary, lightness: 0.18),
                 ),
               ),
             ),
@@ -876,71 +968,90 @@ class _LyricsViewState extends State<LyricsView> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final base = theme.textTheme.titleLarge!.copyWith(height: 1.3);
+    final base = theme.textTheme.headlineSmall!.copyWith(
+      height: 1.25,
+      letterSpacing: -0.4,
+    );
     final timed = widget.lines.any((l) => l.startSec != null);
     return Stack(
       children: [
         NotificationListener<ScrollNotification>(
           onNotification: _onScroll,
-          child: ListView.builder(
-            controller: _scroll,
-            padding: const EdgeInsets.fromLTRB(
-              Space.xl,
-              Space.xl,
-              Space.xl,
-              160,
-            ),
-            itemCount: widget.lines.length,
-            itemBuilder: (_, i) {
-              final line = widget.lines[i];
-              final active = i == _active;
-              final color = !timed || _active < 0
-                  ? cs.onSurface.withValues(alpha: 0.85)
-                  : active
-                  ? cs.onSurface
-                  : cs.onSurface.withValues(alpha: i < _active ? 0.32 : 0.45);
-              return InkWell(
-                key: active ? _activeKey : null,
-                borderRadius: BorderRadius.circular(Radii.sm),
-                onTap: () {
-                  tapHaptic();
-                  setState(() => _follow = true);
-                  widget.onSeekLine(line);
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: Space.sm,
-                    horizontal: Space.xs,
-                  ),
-                  child: AnimatedScale(
-                    scale: active ? 1.0 : 0.94,
-                    alignment: Alignment.centerLeft,
-                    duration: Motion.medium,
-                    curve: Motion.curve,
-                    child: AnimatedDefaultTextStyle(
+          child: ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (rect) => const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Color(0x00000000),
+                Color(0xFF000000),
+                Color(0xFF000000),
+                Color(0x00000000),
+              ],
+              stops: [0, 0.08, 0.86, 1],
+            ).createShader(rect),
+            child: ListView.builder(
+              controller: _scroll,
+              padding: const EdgeInsets.fromLTRB(
+                Space.xl,
+                Space.xl,
+                Space.xl,
+                160,
+              ),
+              itemCount: widget.lines.length,
+              itemBuilder: (_, i) {
+                final line = widget.lines[i];
+                final active = i == _active;
+                final color = !timed || _active < 0
+                    ? cs.onSurface.withValues(alpha: 0.85)
+                    : active
+                    ? cs.onSurface
+                    : cs.onSurface.withValues(alpha: i < _active ? 0.32 : 0.45);
+                return InkWell(
+                  key: active ? _activeKey : null,
+                  borderRadius: BorderRadius.circular(Radii.sm),
+                  onTap: () {
+                    tapHaptic();
+                    setState(() => _follow = true);
+                    widget.onSeekLine(line);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: Space.sm,
+                      horizontal: Space.xs,
+                    ),
+                    child: AnimatedScale(
+                      scale: active ? 1.0 : 0.94,
+                      alignment: Alignment.centerLeft,
                       duration: Motion.medium,
-                      style: base.copyWith(
-                        color: color,
-                        fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(line.text.isEmpty ? '♪' : line.text),
-                          if (line.translation.isNotEmpty)
-                            Text(
-                              line.translation,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: color.withValues(alpha: color.a * 0.8),
+                      curve: Motion.curve,
+                      child: AnimatedDefaultTextStyle(
+                        duration: Motion.medium,
+                        style: base.copyWith(
+                          color: color,
+                          fontWeight: active
+                              ? FontWeight.w800
+                              : FontWeight.w600,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(line.text.isEmpty ? '♪' : line.text),
+                            if (line.translation.isNotEmpty)
+                              Text(
+                                line.translation,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: color.withValues(alpha: color.a * 0.8),
+                                ),
                               ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
         Positioned(
