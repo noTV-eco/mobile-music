@@ -27,7 +27,8 @@ void tapHaptic() => HapticFeedback.selectionClick();
 /// Slightly stronger haptic for primary actions (play/pause).
 void primaryHaptic() => HapticFeedback.lightImpact();
 
-/// Centered icon + title + message + optional action. Used for empty and error states.
+/// Centered illustration + title + message + optional action. Used for empty
+/// and error states. The glyph sits on a soft brand-gradient disc with a halo.
 class StatusView extends StatelessWidget {
   const StatusView({
     super.key,
@@ -48,6 +49,7 @@ class StatusView extends StatelessWidget {
     String? message,
     VoidCallback? onRetry,
     bool compact = false,
+    bool scrollable = true,
   }) => StatusView(
     key: key,
     icon: Icons.cloud_off_rounded,
@@ -57,6 +59,7 @@ class StatusView extends StatelessWidget {
     actionIcon: Icons.refresh_rounded,
     onAction: onRetry,
     compact: compact,
+    scrollable: scrollable,
   );
 
   final IconData icon;
@@ -74,26 +77,62 @@ class StatusView extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final disc = compact ? 64.0 : 96.0;
     final content = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: compact ? 56 : 72,
-          height: compact ? 56 : 72,
-          decoration: BoxDecoration(
-            color: cs.primary.withValues(alpha: 0.1),
-            shape: BoxShape.circle,
+        ExcludeSemantics(
+          child: SizedBox.square(
+            dimension: disc + 24,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                // Halo
+                Container(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [
+                        cs.primary.withValues(alpha: 0.18),
+                        cs.primary.withValues(alpha: 0),
+                      ],
+                    ),
+                  ),
+                ),
+                Container(
+                  width: disc,
+                  height: disc,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Ember.coral.withValues(alpha: 0.22),
+                        Ember.magenta.withValues(alpha: 0.22),
+                      ],
+                    ),
+                    border: Border.all(
+                      color: cs.primary.withValues(alpha: 0.25),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: Icon(icon, size: disc * 0.44, color: cs.primary),
+                ),
+              ],
+            ),
           ),
-          child: Icon(icon, size: compact ? 28 : 36, color: cs.primary),
         ),
-        const SizedBox(height: Space.lg),
+        SizedBox(height: compact ? Space.sm : Space.md),
         Text(
           title,
           textAlign: TextAlign.center,
-          style: theme.textTheme.titleMedium,
+          style: compact
+              ? theme.textTheme.titleMedium
+              : theme.textTheme.titleLarge,
         ),
         if (message != null && message!.isNotEmpty) ...[
-          const SizedBox(height: Space.xs),
+          const SizedBox(height: Space.sm),
           Text(
             message!,
             textAlign: TextAlign.center,
@@ -103,8 +142,8 @@ class StatusView extends StatelessWidget {
           ),
         ],
         if (actionLabel != null && onAction != null) ...[
-          const SizedBox(height: Space.lg),
-          FilledButton.tonalIcon(
+          const SizedBox(height: Space.xl),
+          FilledButton.icon(
             onPressed: onAction,
             icon: Icon(actionIcon ?? Icons.arrow_forward_rounded),
             label: Text(actionLabel!),
@@ -126,10 +165,15 @@ class StatusView extends StatelessWidget {
         // RefreshIndicator can be pulled on an empty list.
         return SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.paddingOf(context).bottom,
+          ),
           child: ConstrainedBox(
             constraints: BoxConstraints(
               minHeight: constraints.hasBoundedHeight
-                  ? constraints.maxHeight
+                  ? (constraints.maxHeight -
+                            MediaQuery.paddingOf(context).bottom)
+                        .clamp(0.0, double.infinity)
                   : 0,
               minWidth: constraints.hasBoundedWidth ? constraints.maxWidth : 0,
             ),
@@ -141,8 +185,8 @@ class StatusView extends StatelessWidget {
   }
 }
 
-/// Gently pulsing placeholder block. All blocks below one [SkeletonPulse]
-/// share a single animation controller.
+/// Shimmer for skeleton placeholders: one controller sweeps a soft highlight
+/// across every [SkeletonBox] below it.
 class SkeletonPulse extends StatefulWidget {
   const SkeletonPulse({super.key, required this.child});
   final Widget child;
@@ -155,8 +199,8 @@ class _SkeletonPulseState extends State<SkeletonPulse>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 900),
-  )..repeat(reverse: true);
+    duration: const Duration(milliseconds: 1400),
+  )..repeat();
 
   @override
   void dispose() {
@@ -165,13 +209,38 @@ class _SkeletonPulseState extends State<SkeletonPulse>
   }
 
   @override
-  Widget build(BuildContext context) => FadeTransition(
-    opacity: Tween(
-      begin: 0.45,
-      end: 1.0,
-    ).animate(CurvedAnimation(parent: _c, curve: Curves.easeInOut)),
-    child: widget.child,
-  );
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final highlight = dark
+        ? Colors.white.withValues(alpha: 0.10)
+        : Colors.white.withValues(alpha: 0.75);
+    return ExcludeSemantics(
+      child: AnimatedBuilder(
+        animation: _c,
+        child: widget.child,
+        builder: (context, child) => ShaderMask(
+          blendMode: BlendMode.srcATop,
+          shaderCallback: (rect) => LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [Colors.transparent, highlight, Colors.transparent],
+            stops: const [0.3, 0.5, 0.7],
+            transform: _SweepTransform(_c.value),
+          ).createShader(rect),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+class _SweepTransform extends GradientTransform {
+  const _SweepTransform(this.t);
+  final double t;
+
+  @override
+  Matrix4? transform(Rect bounds, {TextDirection? textDirection}) =>
+      Matrix4.translationValues(bounds.width * (t * 2 - 1) * 1.2, 0, 0);
 }
 
 class SkeletonBox extends StatelessWidget {
@@ -180,10 +249,12 @@ class SkeletonBox extends StatelessWidget {
     this.width,
     this.height,
     this.radius = Radii.xs,
+    this.circle = false,
   });
   final double? width;
   final double? height;
   final double radius;
+  final bool circle;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -191,41 +262,84 @@ class SkeletonBox extends StatelessWidget {
     height: height,
     decoration: BoxDecoration(
       color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08),
-      borderRadius: BorderRadius.circular(radius),
+      shape: circle ? BoxShape.circle : BoxShape.rectangle,
+      borderRadius: circle ? null : BorderRadius.circular(radius),
     ),
   );
 }
 
 /// Skeleton matching the artwork card grid.
 class SkeletonGrid extends StatelessWidget {
-  const SkeletonGrid({super.key, this.count = 8});
+  const SkeletonGrid({super.key, this.count = 8, this.shrinkWrap = false});
   final int count;
+  final bool shrinkWrap;
 
   @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: SkeletonPulse(
-      child: GridView.builder(
-        physics: const NeverScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(Space.lg),
-        gridDelegate: trackGridDelegate(MediaQuery.textScalerOf(context)),
-        itemCount: count,
-        itemBuilder: (_, _) => const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AspectRatio(aspectRatio: 1, child: SkeletonBox(radius: Radii.md)),
-            SizedBox(height: Space.md),
-            FractionallySizedBox(
-              widthFactor: 0.8,
-              child: SkeletonBox(height: 12),
+  Widget build(BuildContext context) => SkeletonPulse(
+    child: GridView.builder(
+      shrinkWrap: shrinkWrap,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(Space.lg),
+      gridDelegate: trackGridDelegate(MediaQuery.textScalerOf(context)),
+      itemCount: count,
+      itemBuilder: (_, _) => const _SkeletonCard(),
+    ),
+  );
+}
+
+class _SkeletonCard extends StatelessWidget {
+  const _SkeletonCard({this.width});
+  final double? width;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: width,
+    child: const Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AspectRatio(aspectRatio: 1, child: SkeletonBox(radius: Radii.lg)),
+        SizedBox(height: Space.md),
+        FractionallySizedBox(widthFactor: 0.8, child: SkeletonBox(height: 12)),
+        SizedBox(height: Space.sm),
+        FractionallySizedBox(widthFactor: 0.5, child: SkeletonBox(height: 10)),
+      ],
+    ),
+  );
+}
+
+/// Skeleton for the home screen: a header line plus horizontal shelves.
+class SkeletonShelves extends StatelessWidget {
+  const SkeletonShelves({super.key, this.shelves = 3});
+  final int shelves;
+
+  @override
+  Widget build(BuildContext context) => SkeletonPulse(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var s = 0; s < shelves; s++) ...[
+          const Padding(
+            padding: EdgeInsets.fromLTRB(
+              Space.lg,
+              Space.xl,
+              Space.lg,
+              Space.md,
             ),
-            SizedBox(height: Space.sm),
-            FractionallySizedBox(
-              widthFactor: 0.5,
-              child: SkeletonBox(height: 10),
+            child: SkeletonBox(width: 160, height: 20, radius: Radii.xs),
+          ),
+          SizedBox(
+            height: 210,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              physics: const NeverScrollableScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: Space.lg),
+              itemCount: 4,
+              separatorBuilder: (_, _) => const SizedBox(width: Space.md),
+              itemBuilder: (_, _) => const _SkeletonCard(width: 150),
             ),
-          ],
-        ),
-      ),
+          ),
+        ],
+      ],
     ),
   );
 }
@@ -243,24 +357,27 @@ class SkeletonList extends StatelessWidget {
       physics: const NeverScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(vertical: Space.sm),
       itemCount: count,
-      itemBuilder: (_, _) => const Padding(
-        padding: EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.sm),
+      itemBuilder: (_, i) => Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: Space.lg,
+          vertical: Space.sm,
+        ),
         child: Row(
           children: [
-            SkeletonBox(width: 48, height: 48, radius: Radii.sm),
-            SizedBox(width: Space.lg),
+            const SkeletonBox(width: 52, height: 52, radius: Radii.sm),
+            const SizedBox(width: Space.lg),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   FractionallySizedBox(
-                    widthFactor: 0.7,
-                    child: SkeletonBox(height: 12),
+                    widthFactor: 0.55 + (i % 3) * 0.12,
+                    child: const SkeletonBox(height: 12),
                   ),
-                  SizedBox(height: Space.sm),
+                  const SizedBox(height: Space.sm),
                   FractionallySizedBox(
-                    widthFactor: 0.4,
-                    child: SkeletonBox(height: 10),
+                    widthFactor: 0.3 + (i % 2) * 0.1,
+                    child: const SkeletonBox(height: 10),
                   ),
                 ],
               ),

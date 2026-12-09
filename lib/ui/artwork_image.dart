@@ -1,11 +1,12 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme.dart';
+import 'artwork_palette.dart';
 
-/// Cached, rounded artwork with a themed placeholder that is also used when
-/// the URL is empty or the image fails to load. Decodes at display size to
-/// keep memory low in long grids.
+/// Cached, rounded artwork. While loading, when the URL is empty or the image
+/// fails, a generative cover is shown: a warm gradient derived from [seed]
+/// (usually the title) so missing artwork still looks deliberate and varied.
+/// Decodes at display size to keep memory low in long shelves and grids.
 class ArtworkImage extends StatelessWidget {
   const ArtworkImage({
     super.key,
@@ -16,6 +17,7 @@ class ArtworkImage extends StatelessWidget {
     this.circular = false,
     this.fallbackIcon = Icons.music_note_rounded,
     this.iconSize,
+    this.seed = '',
   });
 
   final String url;
@@ -25,38 +27,15 @@ class ArtworkImage extends StatelessWidget {
   final bool circular;
   final IconData fallbackIcon;
   final double? iconSize;
+  final String seed;
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final placeholder = LayoutBuilder(
-      builder: (context, c) {
-        final side = c.biggest.shortestSide.isFinite
-            ? c.biggest.shortestSide
-            : (width ?? height ?? 48);
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                cs.surfaceContainerHighest,
-                Color.alphaBlend(
-                  cs.primary.withValues(alpha: 0.10),
-                  cs.surfaceContainerHigh,
-                ),
-              ],
-            ),
-          ),
-          child: Center(
-            child: Icon(
-              fallbackIcon,
-              size: iconSize ?? (side * 0.38).clamp(16.0, 96.0),
-              color: cs.onSurfaceVariant.withValues(alpha: 0.7),
-            ),
-          ),
-        );
-      },
+    final placeholder = GenerativeCover(
+      seed: seed.isEmpty ? url : seed,
+      icon: fallbackIcon,
+      iconSize: iconSize,
+      fallbackSide: width ?? height ?? 48,
     );
 
     Widget image;
@@ -64,17 +43,35 @@ class ArtworkImage extends StatelessWidget {
       image = placeholder;
     } else {
       final dpr = MediaQuery.devicePixelRatioOf(context);
-      final cacheW = width == null ? null : (width! * dpr).round();
-      image = CachedNetworkImage(
-        imageUrl: url,
-        width: width,
-        height: height,
-        fit: BoxFit.cover,
-        memCacheWidth: cacheW,
-        fadeInDuration: Motion.medium,
-        fadeOutDuration: Motion.fast,
-        placeholder: (_, _) => placeholder,
-        errorWidget: (_, _, _) => placeholder,
+      final cacheW = width == null || !width!.isFinite
+          ? null
+          : (width! * dpr).round();
+      image = Stack(
+        fit: StackFit.expand,
+        children: [
+          placeholder,
+          Image(
+            image: ResizeImage.resizeIfNeeded(
+              cacheW,
+              null,
+              artworkProvider(url),
+            ),
+            width: width,
+            height: height,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            excludeFromSemantics: true,
+            frameBuilder: (context, child, frame, sync) => sync
+                ? child
+                : AnimatedOpacity(
+                    opacity: frame == null ? 0 : 1,
+                    duration: Motion.medium,
+                    curve: Curves.easeOut,
+                    child: child,
+                  ),
+            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+          ),
+        ],
       );
     }
     image = SizedBox(width: width, height: height, child: image);
@@ -83,6 +80,66 @@ class ArtworkImage extends StatelessWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),
       child: image,
+    );
+  }
+}
+
+/// Deterministic warm gradient + soft glyph used when there is no artwork.
+class GenerativeCover extends StatelessWidget {
+  const GenerativeCover({
+    super.key,
+    required this.seed,
+    this.icon = Icons.music_note_rounded,
+    this.iconSize,
+    this.fallbackSide = 48,
+  });
+
+  final String seed;
+  final IconData icon;
+  final double? iconSize;
+  final double fallbackSide;
+
+  /// Two hues inside the brand family (magenta through red to coral).
+  static (Color, Color) colorsFor(String seed, Brightness b) {
+    var h = 0x811C9DC5;
+    for (final unit in seed.codeUnits) {
+      h = ((h ^ unit) * 0x01000193) & 0x7FFFFFFF;
+    }
+    final hue1 = (300 + (h % 90)) % 360.0;
+    final hue2 = (hue1 + 25 + (h >> 8) % 30) % 360.0;
+    final dark = b == Brightness.dark;
+    final c1 = HSLColor.fromAHSL(1, hue1, 0.62, dark ? 0.34 : 0.70).toColor();
+    final c2 = HSLColor.fromAHSL(1, hue2, 0.55, dark ? 0.20 : 0.84).toColor();
+    return (c1, c2);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final b = Theme.of(context).brightness;
+    final (c1, c2) = colorsFor(seed, b);
+    return LayoutBuilder(
+      builder: (context, c) {
+        final side = c.biggest.shortestSide.isFinite
+            ? c.biggest.shortestSide
+            : fallbackSide;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [c1, c2],
+            ),
+          ),
+          child: Center(
+            child: Icon(
+              icon,
+              size: iconSize ?? (side * 0.36).clamp(14.0, 96.0),
+              color: (b == Brightness.dark ? Colors.white : Colors.black)
+                  .withValues(alpha: 0.38),
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -69,6 +69,7 @@ class _NoemtMusicAppState extends State<NoemtMusicApp> {
         child: _checking
             ? BrandSplash(
                 key: const ValueKey('splash'),
+                title: AppStrings.forSessionLanguage(null).tr('app_name'),
                 label: AppStrings.forSessionLanguage(null)
                     .tr('checking_session'),
               )
