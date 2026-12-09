@@ -15,6 +15,7 @@ import 'package:noemt_music/theme.dart';
 import 'package:noemt_music/ui/collection_screen.dart';
 import 'package:noemt_music/ui/home_shell.dart';
 import 'package:noemt_music/ui/login_screen.dart';
+import 'package:noemt_music/ui/music_widgets.dart';
 import 'package:noemt_music/ui/now_playing_sheet.dart';
 import 'package:noemt_music/ui/playback_clock.dart';
 import 'package:noemt_music/ui/state_views.dart';
@@ -72,16 +73,17 @@ Widget _app(Widget home, {double textScale = 1, ThemeData? theme}) =>
       theme: theme ?? NoemtTheme.light(),
       home: Builder(
         builder: (context) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScale)),
           child: home,
         ),
       ),
     );
 
-MusicApi _musicApi(MockClient client) =>
-    MusicApi(sso: SsoClient(store: MemoryCookieStore()), httpClient: client);
+MusicApi _musicApi(MockClient client) => MusicApi(
+  sso: SsoClient(store: MemoryCookieStore()),
+  httpClient: client,
+);
 
 void main() {
   test('every literal tr() key used in lib exists in both languages', () {
@@ -110,13 +112,19 @@ void main() {
   });
 
   test('friendlyError never leaks raw exception text', () {
-    expect(friendlyError(en, const UnauthorizedException()),
-        en.tr('signed_out_expired'));
-    expect(friendlyError(en, const SocketException('x')),
-        en.tr('network_error'));
+    expect(
+      friendlyError(en, const UnauthorizedException()),
+      en.tr('signed_out_expired'),
+    );
+    expect(
+      friendlyError(en, const SocketException('x')),
+      en.tr('network_error'),
+    );
     expect(friendlyError(en, TimeoutException('x')), en.tr('network_error'));
-    expect(friendlyError(en, const ApiException(500, 'Internal stack trace')),
-        en.tr('error_action_failed'));
+    expect(
+      friendlyError(en, const ApiException(500, 'Internal stack trace')),
+      en.tr('error_action_failed'),
+    );
   });
 
   test('PlaybackClock extrapolates while playing, freezes when paused', () {
@@ -141,22 +149,25 @@ void main() {
     clock.dispose();
   });
 
-  testWidgets('login validates, shows friendly errors and re-enables button',
-      (tester) async {
+  testWidgets('login validates, shows friendly errors and re-enables button', (
+    tester,
+  ) async {
     await _setView(tester, const Size(320, 640));
     final client = MockClient(
       (_) async => http.Response('{"error":"bad creds raw"}', 401),
     );
     final sso = SsoClient(httpClient: client, store: MemoryCookieStore());
-    await tester.pumpWidget(_app(
-      LoginScreen(sso: sso, strings: en, onSignedIn: (_) {}),
-      textScale: 2,
-    ));
+    await tester.pumpWidget(
+      _app(
+        LoginScreen(sso: sso, strings: en, onSignedIn: (_) {}),
+        textScale: 2,
+      ),
+    );
     expect(find.byType(Image), findsOneWidget, reason: 'brand logo');
     expect(find.text(en.tr('sign_in_title')), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    final signIn = find.widgetWithText(FilledButton, en.tr('sign_in'));
+    final signIn = find.widgetWithText(GradientButton, en.tr('sign_in'));
     await tester.ensureVisible(signIn);
     await tester.tap(signIn);
     await tester.pumpAndSettle();
@@ -169,14 +180,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(en.tr('login_failed')), findsOneWidget);
     expect(find.textContaining('bad creds raw'), findsNothing);
-    final button = tester.widget<FilledButton>(find.byType(FilledButton));
+    final button = tester.widget<GradientButton>(find.byType(GradientButton));
     expect(button.onPressed, isNotNull);
+    expect(button.busy, isFalse);
     expect(tester.takeException(), isNull);
   });
 
   for (final dark in [false, true]) {
-    testWidgets('home at 320dp with 2x text does not overflow (dark=$dark)',
-        (tester) async {
+    testWidgets('home at 320dp with 2x text does not overflow (dark=$dark)', (
+      tester,
+    ) async {
       await _setView(tester, const Size(320, 640));
       final client = _api(
         charts: [for (var i = 0; i < 6; i++) _track(i)],
@@ -187,19 +200,21 @@ void main() {
           'nowPlaying': {'id': 's1', 'title': 'Now ' * 20, 'artist': 'X'},
         },
       );
-      await tester.pumpWidget(_app(
-        MusicHomeShell(
-          api: _musicApi(client),
-          sso: SsoClient(httpClient: client, store: MemoryCookieStore()),
-          session: const SessionInfo(authenticated: true, email: 'me@x.dev'),
-          onSignedOut: () {},
-          enableLiveSocket: false,
+      await tester.pumpWidget(
+        _app(
+          MusicHomeShell(
+            api: _musicApi(client),
+            sso: SsoClient(httpClient: client, store: MemoryCookieStore()),
+            session: const SessionInfo(authenticated: true, email: 'me@x.dev'),
+            onSignedOut: () {},
+            enableLiveSocket: false,
+          ),
+          textScale: 2,
+          theme: dark ? NoemtTheme.dark() : NoemtTheme.light(),
         ),
-        textScale: 2,
-        theme: dark ? NoemtTheme.dark() : NoemtTheme.light(),
-      ));
+      );
       await tester.pumpAndSettle();
-      expect(find.byType(TrackCard), findsWidgets);
+      expect(find.byType(TrackRow), findsWidgets);
       expect(find.byType(MiniPlayer), findsOneWidget);
       expect(find.byTooltip(en.tr('play')), findsOneWidget);
       expect(find.byTooltip(en.tr('next_track')), findsOneWidget);
@@ -218,13 +233,17 @@ void main() {
         ..body = req.body;
       return http.Response.fromStream(await (fail ? bad : ok).send(copy));
     });
-    await tester.pumpWidget(_app(MusicHomeShell(
-      api: _musicApi(client),
-      sso: SsoClient(httpClient: client, store: MemoryCookieStore()),
-      session: const SessionInfo(authenticated: true),
-      onSignedOut: () {},
-      enableLiveSocket: false,
-    )));
+    await tester.pumpWidget(
+      _app(
+        MusicHomeShell(
+          api: _musicApi(client),
+          sso: SsoClient(httpClient: client, store: MemoryCookieStore()),
+          session: const SessionInfo(authenticated: true),
+          onSignedOut: () {},
+          enableLiveSocket: false,
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.text(en.tr('error_title')), findsWidgets);
     fail = false;
@@ -237,15 +256,19 @@ void main() {
     await _setView(tester, const Size(400, 800));
     var signedOut = false;
     final client = _api();
-    await tester.pumpWidget(_app(MusicHomeShell(
-      api: _musicApi(client),
-      sso: SsoClient(httpClient: client, store: MemoryCookieStore()),
-      session: const SessionInfo(authenticated: true, email: 'me@x.dev'),
-      onSignedOut: () => signedOut = true,
-      enableLiveSocket: false,
-    )));
+    await tester.pumpWidget(
+      _app(
+        MusicHomeShell(
+          api: _musicApi(client),
+          sso: SsoClient(httpClient: client, store: MemoryCookieStore()),
+          session: const SessionInfo(authenticated: true, email: 'me@x.dev'),
+          onSignedOut: () => signedOut = true,
+          enableLiveSocket: false,
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
-    await tester.tap(find.text(en.tr('tab_account')));
+    await tester.tap(find.byTooltip(en.tr('tab_account')).first);
     await tester.pumpAndSettle();
     await tester.tap(find.text(en.tr('sign_out')));
     await tester.pumpAndSettle();
@@ -255,20 +278,23 @@ void main() {
     expect(signedOut, isFalse);
   });
 
-  testWidgets('now playing: small screen, 2x text, lyrics tap seeks',
-      (tester) async {
+  testWidgets('now playing: small screen, 2x text, lyrics tap seeks', (
+    tester,
+  ) async {
     await _setView(tester, const Size(320, 568));
     final ops = <String>[];
-    final api = _musicApi(_api(
-      ops: ops,
-      lyrics: {
-        'lines': [
-          {'start': 0, 'text': 'First line'},
-          {'start': 5, 'text': 'Second line'},
-          {'start': 9, 'text': 'Third line'},
-        ],
-      },
-    ));
+    final api = _musicApi(
+      _api(
+        ops: ops,
+        lyrics: {
+          'lines': [
+            {'start': 0, 'text': 'First line'},
+            {'start': 5, 'text': 'Second line'},
+            {'start': 9, 'text': 'Third line'},
+          ],
+        },
+      ),
+    );
     const st = AppleState(
       songId: 's',
       title: 'Song',
@@ -276,16 +302,18 @@ void main() {
       positionSec: 6,
       durationSec: 3700,
     );
-    await tester.pumpWidget(_app(
-      NowPlayingView(
-        api: api,
-        state: st,
-        strings: en,
-        localAudio: false,
-        onToggleAudioStream: () {},
+    await tester.pumpWidget(
+      _app(
+        NowPlayingView(
+          api: api,
+          state: st,
+          strings: en,
+          localAudio: false,
+          onToggleAudioStream: () {},
+        ),
+        textScale: 2,
       ),
-      textScale: 2,
-    ));
+    );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('0:06'), findsOneWidget);
@@ -301,37 +329,51 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('now playing landscape phone keeps controls visible',
-      (tester) async {
+  testWidgets('now playing landscape phone keeps controls visible', (
+    tester,
+  ) async {
     await _setView(tester, const Size(740, 360));
-    await tester.pumpWidget(_app(NowPlayingView(
-      api: _musicApi(_api()),
-      state: const AppleState(songId: 's', title: 'Song', durationSec: 100),
-      strings: en,
-      localAudio: false,
-      onToggleAudioStream: () {},
-    )));
+    await tester.pumpWidget(
+      _app(
+        NowPlayingView(
+          api: _musicApi(_api()),
+          state: const AppleState(songId: 's', title: 'Song', durationSec: 100),
+          strings: en,
+          localAudio: false,
+          onToggleAudioStream: () {},
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.byTooltip(en.tr('next_track')).hitTestable(), findsOneWidget);
   });
 
-  testWidgets('collection screen: loading then tracks with durations',
-      (tester) async {
+  testWidgets('collection screen: loading then tracks with durations', (
+    tester,
+  ) async {
     await _setView(tester, const Size(360, 740));
-    final api = _musicApi(_api(collection: {
-      'title': 'Album',
-      'tracks': [
-        {'id': 't1', 'title': 'One', 'durationInMillis': 61000},
-        {'id': 't2', 'title': 'Two', 'durationInMillis': 120000},
-      ],
-    }));
-    await tester.pumpWidget(_app(CollectionScreen(
-      api: api,
-      track: const MusicTrack(id: 'a1', title: 'Album', kind: 'album'),
-      strings: en,
-      onPlay: (_) async {},
-    )));
+    final api = _musicApi(
+      _api(
+        collection: {
+          'title': 'Album',
+          'tracks': [
+            {'id': 't1', 'title': 'One', 'durationInMillis': 61000},
+            {'id': 't2', 'title': 'Two', 'durationInMillis': 120000},
+          ],
+        },
+      ),
+    );
+    await tester.pumpWidget(
+      _app(
+        CollectionScreen(
+          api: api,
+          track: const MusicTrack(id: 'a1', title: 'Album', kind: 'album'),
+          strings: en,
+          onPlay: (_) async {},
+        ),
+      ),
+    );
     await tester.pump();
     await tester.pumpAndSettle();
     expect(find.text('One'), findsOneWidget);
@@ -342,9 +384,13 @@ void main() {
 
   testWidgets('StatusView renders title, message and action', (tester) async {
     var tapped = false;
-    await tester.pumpWidget(_app(Scaffold(
-      body: StatusView.error(strings: en, onRetry: () => tapped = true),
-    )));
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: StatusView.error(strings: en, onRetry: () => tapped = true),
+        ),
+      ),
+    );
     expect(find.text(en.tr('error_title')), findsOneWidget);
     await tester.tap(find.text(en.tr('retry')));
     expect(tapped, isTrue);

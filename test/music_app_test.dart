@@ -70,40 +70,39 @@ void main() {
     },
   );
 
-  testWidgets(
-    'MusicHomeShell adapts between Phone NavigationBar and Tablet NavigationRail',
-    (tester) async {
-      final mockClient = MockClient(
-        (req) async =>
-            http.Response(jsonEncode({'items': [], 'playing': false}), 200),
-      );
-      final sso = SsoClient(httpClient: mockClient, store: MemoryCookieStore());
-      final api = MusicApi(sso: sso, httpClient: mockClient);
-      const session = SessionInfo(authenticated: true, email: 'me@noemt.dev');
+  testWidgets('MusicHomeShell adapts between phone dock and tablet rail', (
+    tester,
+  ) async {
+    final mockClient = MockClient(
+      (req) async =>
+          http.Response(jsonEncode({'items': [], 'playing': false}), 200),
+    );
+    final sso = SsoClient(httpClient: mockClient, store: MemoryCookieStore());
+    final api = MusicApi(sso: sso, httpClient: mockClient);
+    const session = SessionInfo(authenticated: true, email: 'me@noemt.dev');
 
-      tester.view.physicalSize = const Size(400, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: MusicHomeShell(
-            api: api,
-            sso: sso,
-            session: session,
-            onSignedOut: () {},
-            enableLiveSocket: false,
-          ),
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MusicHomeShell(
+          api: api,
+          sso: sso,
+          session: session,
+          onSignedOut: () {},
+          enableLiveSocket: false,
         ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byType(NavigationBar), findsOneWidget);
-      expect(find.byType(NavigationRail), findsNothing);
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(MusicDock), findsOneWidget);
+    expect(find.byType(MusicRail), findsNothing);
 
-      tester.view.physicalSize = const Size(1000, 800);
-      await tester.pumpAndSettle();
-      expect(find.byType(NavigationRail), findsOneWidget);
-      expect(find.byType(NavigationBar), findsNothing);
-    },
-  );
+    tester.view.physicalSize = const Size(1000, 800);
+    await tester.pumpAndSettle();
+    expect(find.byType(MusicRail), findsOneWidget);
+    expect(find.byType(MusicDock), findsNothing);
+  });
 }

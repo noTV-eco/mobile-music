@@ -16,10 +16,19 @@ import '../auth/sso_client.dart';
 import '../models/music_models.dart';
 import '../services/music_audio_handler.dart';
 import '../theme.dart';
-import 'artwork_image.dart';
+import 'account_tab.dart';
+import 'artwork_palette.dart';
+import 'brand.dart';
+import 'home_tab.dart';
+import 'library_tab.dart';
+import 'mini_player.dart';
 import 'now_playing_sheet.dart';
 import 'playback_clock.dart';
+import 'search_tab.dart';
 import 'state_views.dart';
+
+export 'mini_player.dart' show MiniPlayer, MusicDock, MusicRail;
+export 'music_widgets.dart' show TrackCard, TrackRow;
 
 class MusicHomeShell extends StatefulWidget {
   const MusicHomeShell({
@@ -41,12 +50,19 @@ class MusicHomeShell extends StatefulWidget {
   State<MusicHomeShell> createState() => _MusicHomeShellState();
 }
 
-class _MusicHomeShellState extends State<MusicHomeShell> {
+class _MusicHomeShellState extends State<MusicHomeShell>
+    with SingleTickerProviderStateMixin {
   int _tab = 0;
   AppleState _state = const AppleState();
-  List<MusicTrack> _charts = const [];
+  List<MusicTrack> _chartSongs = const [];
+  List<MusicTrack> _chartAlbums = const [];
+  List<MusicTrack> _chartPlaylists = const [];
   List<MusicTrack> _library = const [];
-  List<MusicTrack> _searchResults = const [];
+  SearchResults? _searchResults;
+  final List<String> _recentSearches = [];
+  Timer? _searchDebounce;
+  final ValueNotifier<Color?> _tint = ValueNotifier(null);
+  String _tintUrl = '';
   final _searchCtrl = TextEditingController();
   AppleLiveSocket? _ws;
   late final AppStrings strings = AppStrings.forSessionLanguage(
@@ -77,8 +93,21 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
     if (visibilityChanged) setState(() {});
     _liveState.value = st;
     _clock.update(st);
+    _updateTint(st.sizedArtwork(120));
     final handler = MusicNotifications.instance.audioHandler;
     if (handler?.localAudioActive == true) handler?.syncState(st);
+  }
+
+  void _updateTint(String url) {
+    if (url == _tintUrl) return;
+    _tintUrl = url;
+    if (url.isEmpty) {
+      _tint.value = null;
+      return;
+    }
+    ArtworkPalette.dominant(url).then((c) {
+      if (mounted && _tintUrl == url) _tint.value = c;
+    });
   }
 
   void _toast(String message) {
@@ -117,7 +146,7 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
         _searching = false;
         _searchError = null;
         _lastQuery = '';
-        _searchResults = const [];
+        _searchResults = null;
       });
       return;
     }
@@ -129,7 +158,7 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
     try {
       final results = await widget.api.search(q);
       if (mounted && generation == _searchGeneration) {
-        setState(() => _searchResults = results.all);
+        setState(() => _searchResults = results);
       }
     } catch (e) {
       if (mounted && generation == _searchGeneration) {
@@ -140,6 +169,32 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
         setState(() => _searching = false);
       }
     }
+  }
+
+  /// Live search while typing (debounced); submit searches immediately.
+  void _onSearchChanged(String text) {
+    _searchDebounce?.cancel();
+    if (text.trim().isEmpty) {
+      _search('');
+      return;
+    }
+    _searchDebounce = Timer(const Duration(milliseconds: 350), () {
+      if (mounted) _search(text);
+    });
+  }
+
+  void _submitSearch(String text) {
+    _searchDebounce?.cancel();
+    final q = text.trim();
+    if (q.isNotEmpty) {
+      setState(() {
+        _recentSearches
+          ..remove(q)
+          ..insert(0, q);
+        if (_recentSearches.length > 8) _recentSearches.removeLast();
+      });
+    }
+    _search(text);
   }
 
   Future<bool> _receiveHandoff(PlaybackSnapshot snapshot, String id) async {
@@ -230,7 +285,9 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
       if (mounted) {
         setState(() {
           _error = null;
-          _charts = [...charts.songs, ...charts.albums, ...charts.playlists];
+          _chartSongs = charts.songs;
+          _chartAlbums = charts.albums;
+          _chartPlaylists = charts.playlists;
           _library = (results[2] as LibraryPage).items;
           _hasMore = (results[2] as LibraryPage).hasMore;
         });
@@ -307,6 +364,12 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
 
   void _openItem(MusicTrack t) {
     tapHaptic();
+    if (_tab == 2 &&
+        _lastQuery.isNotEmpty &&
+        !_recentSearches.contains(_lastQuery)) {
+      _recentSearches.insert(0, _lastQuery);
+      if (_recentSearches.length > 8) _recentSearches.removeLast();
+    }
     t.isCollection && !t.isStation ? _playItem(t) : _run(() => _playItem(t));
   }
 
@@ -345,237 +408,83 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
     }
   }
 
-  /// Grid with loading skeleton, error + retry, empty state and pull-to-refresh.
-  Widget _trackGrid({
-    required List<MusicTrack> items,
-    required bool loading,
-    required String? error,
-    required Future<void> Function() onRefresh,
-    required Widget empty,
-    Widget? footer,
-  }) {
-    final Widget child;
-    if (loading && items.isEmpty) {
-      child = const SkeletonGrid(key: ValueKey('loading'));
-    } else if (error != null && items.isEmpty) {
-      child = StatusView.error(
-        key: const ValueKey('error'),
-        strings: strings,
-        message: error,
-        onRetry: onRefresh,
-      );
-    } else if (items.isEmpty) {
-      child = KeyedSubtree(key: const ValueKey('empty'), child: empty);
-    } else {
-      child = CustomScrollView(
-        key: const ValueKey('grid'),
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(
-              Space.lg,
-              Space.sm,
-              Space.lg,
-              Space.lg,
-            ),
-            sliver: SliverGrid.builder(
-              gridDelegate: trackGridDelegate(MediaQuery.textScalerOf(context)),
-              itemCount: items.length,
-              itemBuilder: (_, i) {
-                final t = items[i];
-                return TrackCard(
-                  key: ValueKey('${t.normalizedKind}:${t.id}:$i'),
-                  track: t,
-                  strings: strings,
-                  onTap: () => _openItem(t),
-                  onLongPress: () => _openMenu(t),
-                );
-              },
-            ),
-          ),
-          if (footer != null) SliverToBoxAdapter(child: footer),
-        ],
-      );
-    }
-    return RefreshIndicator(
-      onRefresh: onRefresh,
-      child: AnimatedSwitcher(
-        duration: Motion.medium,
-        switchInCurve: Motion.curve,
-        child: child,
+  void _openShelf(String title, List<MusicTrack> items) {
+    tapHaptic();
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ShelfScreen(
+          title: title,
+          items: items,
+          strings: strings,
+          onOpen: _openItem,
+          onMenu: _openMenu,
+        ),
       ),
     );
   }
 
-  Widget _browseTab() => _trackGrid(
-    items: _charts,
+  void _selectLibraryKind(String kind) {
+    if (_libraryKind == kind) return;
+    tapHaptic();
+    setState(() {
+      _libraryKind = kind;
+      _library = [];
+      _hasMore = false;
+    });
+    _loadInitial();
+  }
+
+  Widget _homeTab() => HomeFeed(
+    strings: strings,
+    songs: _chartSongs,
+    albums: _chartAlbums,
+    playlists: _chartPlaylists,
     loading: _loading,
     error: _error,
     onRefresh: _loadInitial,
-    empty: StatusView(
-      icon: Icons.explore_outlined,
-      title: strings.tr('browse_empty_title'),
-      message: strings.tr('browse_empty'),
-      actionLabel: strings.tr('refresh'),
-      actionIcon: Icons.refresh_rounded,
-      onAction: _loadInitial,
-    ),
+    onOpen: _openItem,
+    onMenu: _openMenu,
+    tint: _tint,
+    accountLabel: widget.session.email ?? '',
+    onAccount: () => _selectTab(3),
+    onSeeAll: _openShelf,
   );
 
-  Widget _libraryTab() {
-    const kinds = ['songs', 'playlists', 'albums', 'artists'];
-    const icons = {
-      'songs': Icons.music_note_rounded,
-      'playlists': Icons.queue_music_rounded,
-      'albums': Icons.album_rounded,
-      'artists': Icons.person_rounded,
-    };
-    return Column(
-      children: [
-        SizedBox(
-          height: 56,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(
-              horizontal: Space.lg,
-              vertical: Space.sm,
-            ),
-            children: [
-              for (final kind in kinds)
-                Padding(
-                  padding: const EdgeInsets.only(right: Space.sm),
-                  child: ChoiceChip(
-                    avatar: _libraryKind == kind
-                        ? null
-                        : Icon(icons[kind], size: 18),
-                    label: Text(strings.tr('lib_$kind')),
-                    selected: _libraryKind == kind,
-                    onSelected: (_) {
-                      if (_libraryKind == kind) return;
-                      tapHaptic();
-                      setState(() {
-                        _libraryKind = kind;
-                        _library = [];
-                        _hasMore = false;
-                      });
-                      _loadInitial();
-                    },
-                  ),
-                ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: _trackGrid(
-            items: _library,
-            loading: _loading,
-            error: _error,
-            onRefresh: _loadInitial,
-            empty: StatusView(
-              icon: Icons.library_music_outlined,
-              title: strings.tr('library_empty_title'),
-              message: strings.tr('library_empty'),
-              actionLabel: strings.tr('library_empty_action'),
-              actionIcon: Icons.explore_rounded,
-              onAction: () => setState(() => _tab = 0),
-            ),
-            footer: _hasMore
-                ? Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      Space.lg,
-                      0,
-                      Space.lg,
-                      Space.xl,
-                    ),
-                    child: Center(
-                      child: AnimatedSwitcher(
-                        duration: Motion.fast,
-                        child: _loadingMore
-                            ? const Padding(
-                                padding: EdgeInsets.all(Space.md),
-                                child: SizedBox.square(
-                                  dimension: 24,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.5,
-                                  ),
-                                ),
-                              )
-                            : OutlinedButton.icon(
-                                onPressed: _loadMoreLibrary,
-                                icon: const Icon(Icons.expand_more_rounded),
-                                label: Text(strings.tr('load_more')),
-                              ),
-                      ),
-                    ),
-                  )
-                : null,
-          ),
-        ),
-      ],
-    );
-  }
+  Widget _libraryTab() => LibraryView(
+    strings: strings,
+    kind: _libraryKind,
+    onKind: _selectLibraryKind,
+    items: _library,
+    loading: _loading,
+    error: _error,
+    hasMore: _hasMore,
+    loadingMore: _loadingMore,
+    onRefresh: _loadInitial,
+    onLoadMore: _loadMoreLibrary,
+    onOpen: _openItem,
+    onMenu: _openMenu,
+    onBrowse: () => _selectTab(0),
+  );
 
-  Widget _searchTab() {
-    final noQuery = _lastQuery.isEmpty;
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            Space.lg,
-            Space.sm,
-            Space.lg,
-            Space.sm,
-          ),
-          child: ValueListenableBuilder<TextEditingValue>(
-            valueListenable: _searchCtrl,
-            builder: (context, value, _) => TextField(
-              controller: _searchCtrl,
-              textInputAction: TextInputAction.search,
-              autocorrect: false,
-              decoration: InputDecoration(
-                hintText: strings.tr('search_hint'),
-                prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: value.text.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: strings.tr('clear_search'),
-                        icon: const Icon(Icons.close_rounded),
-                        onPressed: () {
-                          _searchCtrl.clear();
-                          _search('');
-                        },
-                      ),
-              ),
-              onSubmitted: _search,
-            ),
-          ),
-        ),
-        _ThinProgress(visible: _searching && _searchResults.isNotEmpty),
-        Expanded(
-          child: _trackGrid(
-            items: noQuery ? const [] : _searchResults,
-            loading: _searching,
-            error: _searchError,
-            onRefresh: () => _search(_searchCtrl.text),
-            empty: noQuery
-                ? StatusView(
-                    icon: Icons.manage_search_rounded,
-                    title: strings.tr('search_prompt'),
-                    message: strings.tr('search_prompt_sub'),
-                  )
-                : StatusView(
-                    icon: Icons.search_off_rounded,
-                    title: strings.tr('search_no_results_title'),
-                    message: strings.tr('search_no_results', {
-                      'query': _lastQuery,
-                    }),
-                  ),
-          ),
-        ),
-      ],
-    );
-  }
+  Widget _searchTab() => SearchView(
+    strings: strings,
+    controller: _searchCtrl,
+    results: _searchResults,
+    query: _lastQuery,
+    searching: _searching,
+    error: _searchError,
+    recent: _recentSearches,
+    onChanged: _onSearchChanged,
+    onSubmitted: _submitSearch,
+    onClear: () {
+      _searchCtrl.clear();
+      _onSearchChanged('');
+    },
+    onClearRecent: () => setState(_recentSearches.clear),
+    onOpen: _openItem,
+    onMenu: _openMenu,
+    onRefresh: () => _search(_searchCtrl.text),
+  );
 
   Future<void> _signOut() async {
     final ok = await confirmAction(
@@ -591,162 +500,36 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
     widget.onSignedOut();
   }
 
-  Widget _accountTab() {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final email = widget.session.email ?? '';
-    Widget section(String title) => Padding(
-      padding: const EdgeInsets.fromLTRB(
-        Space.xs,
-        Space.xl,
-        Space.xs,
-        Space.sm,
-      ),
-      child: Text(
-        title.toUpperCase(),
-        style: theme.textTheme.labelMedium?.copyWith(
-          color: cs.onSurfaceVariant,
-          letterSpacing: 0.8,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-    Widget chevron() =>
-        Icon(Icons.chevron_right_rounded, color: cs.onSurfaceVariant);
+  void _showHandoff() => showContinuitySheet(
+    context: context,
+    continuity: _continuity!,
+    strings: strings,
+    currentState: _state,
+    onHandOff: (target) async {
+      await _continuity!.handoffToDevice(target, _state);
+    },
+    onTakeOver: (remote) async {
+      await _continuity!.takeOverFrom(remote);
+    },
+  );
 
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 640),
-        child: ListView(
-          padding: const EdgeInsets.all(Space.lg),
-          children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(Space.lg),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 26,
-                      backgroundColor: cs.primary.withValues(alpha: 0.14),
-                      foregroundColor: cs.primary,
-                      child: Text(
-                        email.isNotEmpty ? email[0].toUpperCase() : '?',
-                        style: theme.textTheme.titleLarge?.copyWith(
-                          color: cs.primary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: Space.lg),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            strings.tr('app_name'),
-                            style: theme.textTheme.titleMedium,
-                          ),
-                          if (email.isNotEmpty)
-                            Text(
-                              strings.tr('signed_in_as', {'email': email}),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            section(strings.tr('audio_section')),
-            Card(
-              child: Column(
-                children: [
-                  SwitchListTile(
-                    secondary: Icon(
-                      _localAudio
-                          ? Icons.headphones_rounded
-                          : Icons.headphones_outlined,
-                    ),
-                    title: Text(
-                      strings.tr(
-                        _localAudio ? 'listening_here' : 'listen_here',
-                      ),
-                    ),
-                    subtitle: Text(
-                      strings.tr(
-                        _localAudio ? 'listening_here_sub' : 'listen_here_sub',
-                      ),
-                    ),
-                    value: _localAudio,
-                    onChanged: (_) {
-                      tapHaptic();
-                      _run(_toggleAudioStream);
-                    },
-                  ),
-                  const Divider(indent: Space.lg, endIndent: Space.lg),
-                  ListTile(
-                    leading: const Icon(Icons.devices_rounded),
-                    title: Text(strings.tr('device_handoff')),
-                    subtitle: Text(strings.tr('device_handoff_short')),
-                    trailing: chevron(),
-                    enabled: _continuity != null,
-                    onTap: _continuity == null
-                        ? null
-                        : () => showContinuitySheet(
-                            context: context,
-                            continuity: _continuity!,
-                            strings: strings,
-                            currentState: _state,
-                            onHandOff: (target) async {
-                              await _continuity!.handoffToDevice(
-                                target,
-                                _state,
-                              );
-                            },
-                            onTakeOver: (remote) async {
-                              await _continuity!.takeOverFrom(remote);
-                            },
-                          ),
-                  ),
-                  const Divider(indent: Space.lg, endIndent: Space.lg),
-                  ListTile(
-                    leading: const Icon(Icons.groups_rounded),
-                    title: Text(strings.tr('aux_title')),
-                    subtitle: Text(strings.tr('aux_short')),
-                    trailing: chevron(),
-                    onTap: () => showAuxPartySheet(
-                      context: context,
-                      api: widget.api,
-                      strings: strings,
-                      onToast: _toast,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            section(strings.tr('account_section')),
-            Card(
-              child: ListTile(
-                leading: Icon(Icons.logout_rounded, color: cs.error),
-                title: Text(
-                  strings.tr('sign_out'),
-                  style: TextStyle(
-                    color: cs.error,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                onTap: _signOut,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _accountTab() => AccountView(
+    strings: strings,
+    email: widget.session.email ?? '',
+    localAudio: _localAudio,
+    onToggleAudio: () {
+      tapHaptic();
+      _run(_toggleAudioStream);
+    },
+    onHandoff: _continuity == null ? null : _showHandoff,
+    onAux: () => showAuxPartySheet(
+      context: context,
+      api: widget.api,
+      strings: strings,
+      onToast: _toast,
+    ),
+    onSignOut: _signOut,
+  );
 
   void _openNowPlaying() {
     Navigator.of(context).push(
@@ -767,29 +550,60 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
     valueListenable: _liveState,
     builder: (context, st, _) => AnimatedSwitcher(
       duration: Motion.medium,
+      switchInCurve: Motion.curve,
       transitionBuilder: (child, a) => SizeTransition(
         sizeFactor: a,
-        alignment: Alignment.topCenter,
-        child: FadeTransition(opacity: a, child: child),
+        alignment: Alignment.bottomCenter,
+        child: FadeTransition(
+          opacity: a,
+          child: SlideTransition(
+            position: Tween(
+              begin: const Offset(0, 0.4),
+              end: Offset.zero,
+            ).animate(a),
+            child: child,
+          ),
+        ),
       ),
       child: st.title.isEmpty
           ? const SizedBox(width: double.infinity, key: ValueKey('none'))
-          : MiniPlayer(
+          : Padding(
               key: const ValueKey('mini'),
-              state: st,
-              clock: _clock,
-              strings: strings,
-              onOpen: _openNowPlaying,
-              onTogglePlay: () {
-                primaryHaptic();
-                _run(widget.api.togglePlay);
-              },
-              onNext: () {
-                tapHaptic();
-                _run(() => widget.api.skip(1));
-              },
+              padding: const EdgeInsets.only(bottom: Space.sm),
+              child: ValueListenableBuilder<Color?>(
+                valueListenable: _tint,
+                builder: (context, tint, _) => MiniPlayer(
+                  state: st,
+                  clock: _clock,
+                  strings: strings,
+                  tint: tint,
+                  onOpen: _openNowPlaying,
+                  onTogglePlay: () {
+                    primaryHaptic();
+                    _run(widget.api.togglePlay);
+                  },
+                  onNext: () {
+                    tapHaptic();
+                    _run(() => widget.api.skip(1));
+                  },
+                ),
+              ),
             ),
     ),
+  );
+
+  void _selectTab(int i) {
+    if (i == _tab) return;
+    tapHaptic();
+    FocusScope.of(context).unfocus();
+    setState(() => _tab = i);
+    _tabFade.forward(from: 0);
+  }
+
+  late final AnimationController _tabFade = AnimationController(
+    vsync: this,
+    duration: Motion.medium,
+    value: 1,
   );
 
   @override
@@ -808,388 +622,175 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
     handler?.onSkipPrevRequested = null;
     handler?.onSeekRequested = null;
     _searchCtrl.dispose();
+    _searchDebounce?.cancel();
+    _tint.dispose();
+    _tabFade.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width;
+    final theme = Theme.of(context);
+    final media = MediaQuery.of(context);
+    final width = media.size.width;
     final isTablet = width >= 600;
     // Large tablets / landscape: a persistent player panel replaces the mini player.
     final sidePanel = width >= 1100 && _state.title.isNotEmpty;
-    final theme = Theme.of(context);
     final navItems = [
-      (Icons.explore_outlined, Icons.explore_rounded, strings.tr('tab_browse')),
-      (
+      NavItem(Icons.home_outlined, Icons.home_rounded, strings.tr('tab_home')),
+      NavItem(
         Icons.library_music_outlined,
         Icons.library_music_rounded,
         strings.tr('tab_library'),
       ),
-      (
+      NavItem(
         Icons.search_rounded,
-        Icons.saved_search_rounded,
+        Icons.manage_search_rounded,
         strings.tr('tab_search'),
       ),
-      (
+      NavItem(
         Icons.account_circle_outlined,
         Icons.account_circle_rounded,
         strings.tr('tab_account'),
       ),
     ];
-    void selectTab(int i) {
-      if (i == _tab) return;
-      tapHaptic();
-      FocusScope.of(context).unfocus();
-      setState(() => _tab = i);
-    }
 
-    final content = Column(
-      children: [
-        Expanded(
-          child: IndexedStack(
-            index: _tab,
-            children: [
-              _browseTab(),
-              _libraryTab(),
-              _searchTab(),
-              _accountTab(),
-            ],
-          ),
-        ),
-        if (!sidePanel) _miniPlayer(),
-      ],
-    );
-
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: isTablet ? Space.xl : Space.lg,
-        title: _tab == 0
-            ? Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Image.asset(
-                    'assets/brand/app_icon.png',
-                    width: 28,
-                    height: 28,
-                    excludeFromSemantics: true,
-                  ),
-                  const SizedBox(width: Space.sm),
-                  Flexible(
-                    child: Text(
-                      strings.tr('app_name'),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              )
-            : Text(navItems[_tab].$3),
-        actions: [
-          if (_tab <= 1)
-            IconButton(
-              tooltip: strings.tr('refresh'),
-              onPressed: _loading ? null : _loadInitial,
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-          const SizedBox(width: Space.xs),
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(2),
-          child: _ThinProgress(
-            visible: _loading && (_charts.isNotEmpty || _library.isNotEmpty),
-          ),
-        ),
-      ),
-      body: isTablet
-          ? SafeArea(
-              top: false,
-              child: Row(
-                children: [
-                  NavigationRail(
-                    selectedIndex: _tab,
-                    labelType: NavigationRailLabelType.all,
-                    groupAlignment: -0.9,
-                    onDestinationSelected: selectTab,
-                    destinations: [
-                      for (final item in navItems)
-                        NavigationRailDestination(
-                          icon: Icon(item.$1),
-                          selectedIcon: Icon(item.$2),
-                          label: Text(item.$3),
-                        ),
-                    ],
-                  ),
-                  VerticalDivider(width: 1, color: theme.dividerTheme.color),
-                  Expanded(child: content),
-                  if (sidePanel) ...[
-                    VerticalDivider(width: 1, color: theme.dividerTheme.color),
-                    SizedBox(
-                      width: 400,
-                      child: NowPlayingView(
-                        key: const ValueKey('side-player'),
-                        api: widget.api,
-                        state: _state,
-                        liveState: _liveState,
-                        strings: strings,
-                        localAudio: _localAudio,
-                        onToggleAudioStream: () => _run(_toggleAudioStream),
-                        embedded: true,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            )
-          : SafeArea(top: false, bottom: false, child: content),
-      bottomNavigationBar: isTablet
-          ? null
-          : NavigationBar(
-              selectedIndex: _tab,
-              onDestinationSelected: selectTab,
-              destinations: [
-                for (final item in navItems)
-                  NavigationDestination(
-                    icon: Icon(item.$1),
-                    selectedIcon: Icon(item.$2),
-                    label: item.$3,
-                    tooltip: '',
-                  ),
-              ],
-            ),
-    );
-  }
-}
-
-/// 2dp indeterminate bar that is only built (and animating) while visible.
-class _ThinProgress extends StatelessWidget {
-  const _ThinProgress({required this.visible});
-  final bool visible;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 2,
-    child: AnimatedSwitcher(
-      duration: Motion.fast,
-      child: visible
-          ? const LinearProgressIndicator(minHeight: 2)
-          : const SizedBox.shrink(),
-    ),
-  );
-}
-
-/// Artwork card for the browse / library / search grids.
-class TrackCard extends StatelessWidget {
-  const TrackCard({
-    super.key,
-    required this.track,
-    required this.strings,
-    required this.onTap,
-    required this.onLongPress,
-  });
-  final MusicTrack track;
-  final AppStrings strings;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final t = track;
-    final kind = t.normalizedKind;
-    final kindLabel = t.isCollection ? strings.tr('kind_$kind') : '';
-    final subtitle = [
-      if (kindLabel.isNotEmpty) kindLabel,
-      if (t.artist.isNotEmpty && !t.isArtist) t.artist,
-    ].join(' · ');
-    final icon = switch (kind) {
-      'album' => Icons.album_rounded,
-      'playlist' => Icons.queue_music_rounded,
-      'artist' => Icons.person_rounded,
-      'station' => Icons.radio_rounded,
-      _ => Icons.music_note_rounded,
-    };
-    return Semantics(
-      button: true,
-      onLongPressHint: strings.tr('more_options'),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(Radii.md),
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: Padding(
-          padding: const EdgeInsets.all(Space.xs),
-          child: Column(
-            crossAxisAlignment: t.isArtist
-                ? CrossAxisAlignment.center
-                : CrossAxisAlignment.start,
-            children: [
-              AspectRatio(
-                aspectRatio: 1,
-                child: LayoutBuilder(
-                  builder: (context, c) => ArtworkImage(
-                    url: t.sizedArtwork(400),
-                    width: c.maxWidth,
-                    height: c.maxWidth,
-                    borderRadius: Radii.md,
-                    circular: t.isArtist,
-                    fallbackIcon: icon,
-                  ),
-                ),
-              ),
-              const SizedBox(height: Space.sm),
-              Text(
-                t.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: t.isArtist ? TextAlign.center : TextAlign.start,
-                style: theme.textTheme.titleSmall,
-              ),
-              const SizedBox(height: Space.xxs),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: t.isArtist ? TextAlign.center : TextAlign.start,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
+    final tabs = FadeTransition(
+      opacity: CurvedAnimation(parent: _tabFade, curve: Curves.easeOut),
+      child: IndexedStack(
+        index: _tab,
+        children: [_homeTab(), _libraryTab(), _searchTab(), _accountTab()],
       ),
     );
-  }
-}
 
-/// Compact player docked above the navigation bar. Only its progress line
-/// rebuilds per clock tick.
-class MiniPlayer extends StatelessWidget {
-  const MiniPlayer({
-    super.key,
-    required this.state,
-    required this.clock,
-    required this.strings,
-    required this.onOpen,
-    required this.onTogglePlay,
-    required this.onNext,
-  });
-  final AppleState state;
-  final PlaybackClock clock;
-  final AppStrings strings;
-  final VoidCallback onOpen;
-  final VoidCallback onTogglePlay;
-  final VoidCallback onNext;
+    final overlay =
+        (theme.brightness == Brightness.dark
+                ? SystemUiOverlayStyle.light
+                : SystemUiOverlayStyle.dark)
+            .copyWith(
+              statusBarColor: Colors.transparent,
+              systemNavigationBarColor: Colors.transparent,
+              systemNavigationBarContrastEnforced: false,
+            );
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final st = state;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(Space.sm, 0, Space.sm, Space.sm),
-      child: Material(
-        color: Color.alphaBlend(
-          cs.primary.withValues(alpha: 0.06),
-          cs.surfaceContainerHigh,
-        ),
-        elevation: 6,
-        shadowColor: Colors.black.withValues(alpha: 0.3),
-        borderRadius: BorderRadius.circular(Radii.md),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onOpen,
-          child: Semantics(
-            container: true,
-            label: strings.tr('open_player'),
+    if (!isTablet) {
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: overlay,
+        child: Scaffold(
+          extendBody: true,
+          body: tabs,
+          bottomNavigationBar: _BottomChrome(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    Space.sm,
-                    Space.sm,
-                    Space.xs,
-                    Space.sm,
-                  ),
-                  child: Row(
-                    children: [
-                      Hero(
-                        tag: kNowPlayingArtHero,
-                        child: ArtworkImage(
-                          url: st.sizedArtwork(120),
-                          width: 44,
-                          height: 44,
-                          borderRadius: Radii.xs,
-                        ),
-                      ),
-                      const SizedBox(width: Space.md),
-                      Expanded(
-                        child: AnimatedSwitcher(
-                          duration: Motion.medium,
-                          layoutBuilder: (current, previous) => Stack(
-                            alignment: Alignment.centerLeft,
-                            children: [...previous, ?current],
-                          ),
-                          child: Column(
-                            key: ValueKey('${st.title}|${st.artist}'),
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                st.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleSmall,
-                              ),
-                              if (st.artist.isNotEmpty)
-                                Text(
-                                  st.artist,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: strings.tr(st.playing ? 'pause' : 'play'),
-                        iconSize: 32,
-                        icon: AnimatedSwitcher(
-                          duration: Motion.fast,
-                          transitionBuilder: (c, a) =>
-                              ScaleTransition(scale: a, child: c),
-                          child: Icon(
-                            st.playing
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded,
-                            key: ValueKey(st.playing),
-                          ),
-                        ),
-                        onPressed: onTogglePlay,
-                      ),
-                      IconButton(
-                        tooltip: strings.tr('next_track'),
-                        iconSize: 28,
-                        icon: const Icon(Icons.skip_next_rounded),
-                        onPressed: onNext,
-                      ),
-                    ],
-                  ),
-                ),
-                ExcludeSemantics(
-                  child: ValueListenableBuilder<double>(
-                    valueListenable: clock,
-                    builder: (_, _, _) => LinearProgressIndicator(
-                      value: clock.fraction,
-                      minHeight: 2,
-                      backgroundColor: cs.onSurface.withValues(alpha: 0.08),
-                    ),
-                  ),
+                _miniPlayer(),
+                MusicDock(
+                  items: navItems,
+                  selected: _tab,
+                  onSelect: _selectTab,
                 ),
               ],
             ),
+          ),
+        ),
+      );
+    }
+
+    // Tablet: rail on the left, floating mini player over the content (or a
+    // persistent player panel on the right when there is room).
+    final miniSpace = !sidePanel && _state.title.isNotEmpty
+        ? MiniPlayer.extent(media.textScaler) + Space.sm + Space.lg
+        : 0.0;
+    final content = Stack(
+      children: [
+        MediaQuery(
+          data: media.copyWith(
+            padding: media.padding.copyWith(
+              left: 0,
+              bottom: media.padding.bottom + miniSpace,
+            ),
+          ),
+          child: tabs,
+        ),
+        if (!sidePanel)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: _BottomChrome(maxWidth: 720, child: _miniPlayer()),
+          ),
+      ],
+    );
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlay,
+      child: Scaffold(
+        body: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            MusicRail(
+              items: navItems,
+              selected: _tab,
+              onSelect: _selectTab,
+              leading: const BrandLogo(size: 44),
+            ),
+            Expanded(child: content),
+            if (sidePanel)
+              SizedBox(
+                width: 400,
+                child: ValueListenableBuilder<Color?>(
+                  valueListenable: _tint,
+                  builder: (context, tint, _) => NowPlayingView(
+                    key: const ValueKey('side-player'),
+                    api: widget.api,
+                    state: _state,
+                    liveState: _liveState,
+                    strings: strings,
+                    localAudio: _localAudio,
+                    onToggleAudioStream: () => _run(_toggleAudioStream),
+                    embedded: true,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Bottom area holding the mini player and dock: a soft scrim so floating
+/// elements stay legible over scrolling artwork, plus safe-area padding.
+class _BottomChrome extends StatelessWidget {
+  const _BottomChrome({required this.child, this.maxWidth = 640});
+  final Widget child;
+  final double maxWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final bg = theme.scaffoldBackgroundColor;
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [bg.withValues(alpha: 0), bg.withValues(alpha: 0.92)],
+          stops: const [0, 0.6],
+        ),
+      ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          Space.md,
+          Space.lg,
+          Space.md,
+          bottom > 0 ? bottom : Space.md,
+        ),
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth),
+            child: child,
           ),
         ),
       ),
