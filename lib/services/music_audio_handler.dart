@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 
 import '../models/music_models.dart';
@@ -14,7 +15,7 @@ class AudioStreamState {
     this.active = false,
     this.status = AudioStreamStatus.idle,
     this.error,
-    this.latencySec = 0.95,
+    this.latencySec = StreamLatency.listening,
   });
 
   final bool active;
@@ -36,6 +37,26 @@ class AudioStreamState {
       latencySec: latencySec ?? this.latencySec,
     );
   }
+}
+
+/// Stream latency model, same formula and constants as the TV app and the iOS app: the server streams
+/// 256 kb/s CBR (32000 B/s) in 8192-byte chunks and first sends `burst` chunks of recent audio, so what is
+/// audible lags the server player by pipeline + time since the response + burst - audio already played.
+abstract final class StreamLatency {
+  static const int burstChunks = 14;
+  static const double chunkSec = 8192 / 32000;
+  static const double pipelineSec = 0.35;
+
+  /// Assumed while this phone streams but nothing is measured yet.
+  static const double listening = pipelineSec + burstChunks * chunkSec;
+
+  /// What a TV at its default burst (20 chunks) lags by: used while this phone is not the output,
+  /// so the phone's lyrics match the TV's.
+  static const double silent = pipelineSec + 20 * chunkSec;
+
+  /// One measurement, clamped to 0..60 s.
+  static double measure({required double sinceResponseSec, required double burstSec, required double playedSec}) =>
+      (pipelineSec + sinceResponseSec + burstSec - playedSec).clamp(0.0, 60.0);
 }
 
 class MusicAudioHandler extends BaseAudioHandler {
@@ -64,6 +85,23 @@ class MusicAudioHandler extends BaseAudioHandler {
   int _streamSeq = 0;
   int _reconnectAttempts = 0;
   Map<String, String> Function()? _headersProvider;
+
+  // Latency measurement (see [StreamLatency]).
+  DateTime? _responseAt;
+  double? _burstSec;
+  int _probeGen = 0;
+  Timer? _latencyTimer;
+  DateTime _lastLagReconnect = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// True while this app holds the audio output for its own playback (live stream or own track). Stopping only
+  /// touches the player / audio session when this phone really was the output, so a stop caused by another device,
+  /// sign-out or a state reset never silences or disturbs other apps (same rule as the iOS app).
+  bool _holdsOutput = false;
+
+  /// Seconds the audio at the speakers lags the server position: measured while this phone streams,
+  /// otherwise what a TV lags by.
+  double audibleLatency({required bool listening}) =>
+      listening && _wantStream ? streamState.value.latencySec : StreamLatency.silent;
 
   /// Own (saved or saveable) track playing on this phone instead of the live
   /// stream. Plays from the local file when there is one.
@@ -138,6 +176,8 @@ class MusicAudioHandler extends BaseAudioHandler {
     try {
       await _player.stop();
       if (!_wantStream || seq != _streamSeq) return;
+      _startProbe(uri, headers);
+      _holdsOutput = true;
       await _player.setAudioSource(
         AudioSource.uri(uri, headers: headers),
         preload: true,
@@ -153,6 +193,54 @@ class MusicAudioHandler extends BaseAudioHandler {
       if (!_wantStream || seq != _streamSeq) return;
       _scheduleReconnect(e.toString());
       rethrow;
+    }
+  }
+
+  /// Reads only the response headers of a fresh subscription to the same stream (the server's burst length and
+  /// when it answered), then drops the connection. The player does not expose either.
+  void _startProbe(Uri uri, Map<String, String> headers) {
+    final gen = ++_probeGen;
+    _responseAt = null;
+    _burstSec = null;
+    _latencyTimer ??= Timer.periodic(const Duration(milliseconds: 250), (_) => _sampleLatency());
+    final client = http.Client();
+    final req = http.Request('GET', uri)
+      ..headers.addAll(headers);
+    client
+        .send(req)
+        .timeout(const Duration(seconds: 10))
+        .then((resp) {
+          if (gen == _probeGen) {
+            _responseAt = DateTime.now();
+            _burstSec = double.tryParse(resp.headers['x-audio-burst-sec'] ?? '');
+          }
+          client.close(); // cancel the body
+        })
+        .catchError((Object _) => client.close());
+  }
+
+  /// Four times a second, like the TV: measure, publish only real changes, hold the last value otherwise
+  /// (paused, buffering, between streams), so lyrics never jump on a blip.
+  void _sampleLatency() {
+    if (!_wantStream) {
+      _latencyTimer?.cancel();
+      _latencyTimer = null;
+      return;
+    }
+    final at = _responseAt;
+    if (at == null || !_player.playing || _player.processingState != ProcessingState.ready) return;
+    final measured = StreamLatency.measure(
+      sinceResponseSec: DateTime.now().difference(at).inMicroseconds / 1e6,
+      burstSec: _burstSec ?? StreamLatency.burstChunks * StreamLatency.chunkSec,
+      playedSec: _player.position.inMicroseconds / 1e6,
+    );
+    if ((measured - streamState.value.latencySec).abs() >= 0.03) {
+      streamState.value = streamState.value.copyWith(latencySec: measured);
+    }
+    // Far behind live (long stall): a fresh stream is quicker than waiting.
+    if (measured > StreamLatency.silent + 12 && DateTime.now().difference(_lastLagReconnect).inSeconds > 30) {
+      _lastLagReconnect = DateTime.now();
+      unawaited(refreshAfterDiscontinuity());
     }
   }
 
@@ -186,13 +274,21 @@ class MusicAudioHandler extends BaseAudioHandler {
   }
 
   Future<void> stopAudioStream() async {
+    final wasOutput = _wantStream || _holdsOutput;
     _wantStream = false;
     _streamSeq++;
+    _probeGen++;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
-    try {
-      await _player.stop();
-    } catch (_) {}
+    _latencyTimer?.cancel();
+    _latencyTimer = null;
+    // This phone was not the output: leave the player and the system audio session alone.
+    if (wasOutput && !_local) {
+      _holdsOutput = false;
+      try {
+        await _player.stop();
+      } catch (_) {}
+    }
     streamState.value = const AudioStreamState(
       active: false,
       status: AudioStreamStatus.idle,
@@ -213,6 +309,7 @@ class MusicAudioHandler extends BaseAudioHandler {
     assert(filePath != null || url != null);
     if (_wantStream) await stopAudioStream();
     _local = true;
+    _holdsOutput = true;
     localTrackId.value = id;
     mediaItem.add(MediaItem(id: 'own:$id', title: title, artist: artist));
     try {
@@ -234,6 +331,7 @@ class MusicAudioHandler extends BaseAudioHandler {
   Future<void> stopOwnTrack() async {
     if (!_local) return;
     _local = false;
+    _holdsOutput = false;
     localTrackId.value = null;
     try {
       await _player.stop();
@@ -385,7 +483,9 @@ class MusicAudioHandler extends BaseAudioHandler {
       await stopOwnTrack();
       return;
     }
+    final wasOutput = _wantStream || _holdsOutput;
     await stopAudioStream();
+    if (!wasOutput) return; // another device plays: nothing of ours to stop
     onLocalAudioStopped?.call();
     playbackState.add(
       playbackState.value.copyWith(
@@ -396,7 +496,31 @@ class MusicAudioHandler extends BaseAudioHandler {
     );
   }
 
+  /// The app was swiped away (Android): this phone's audio dies with the process, but the shared server player
+  /// would keep running. Pause it only when this phone was the one playing (like the iOS app), bounded to ~2 s.
+  @override
+  Future<void> onTaskRemoved() async {
+    await stopOnAppClose();
+  }
+
+  /// Best-effort "stop music on app close", only when this phone was the output.
+  Future<void> stopOnAppClose() async {
+    if (_local) {
+      await stopOwnTrack();
+      return;
+    }
+    if (!_wantStream) return;
+    final serverPlaying = _serverPlaying;
+    await stopAudioStream();
+    if (serverPlaying) {
+      try {
+        await onPauseRequested?.call().timeout(const Duration(seconds: 2));
+      } catch (_) {}
+    }
+  }
+
   Future<void> dispose() async {
+    _latencyTimer?.cancel();
     _wantStream = false;
     _streamSeq++;
     _reconnectTimer?.cancel();
