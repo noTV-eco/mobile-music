@@ -34,8 +34,9 @@ MockClient _server(
 }) {
   return MockClient.streaming((req, _) async {
     seen?.add(req);
-    if (status != 200)
+    if (status != 200) {
       return http.StreamedResponse(Stream.value(const []), status);
+    }
     final range = req.headers['Range'];
     if (range != null) {
       final start = int.parse(range.substring(6, range.length - 1));
