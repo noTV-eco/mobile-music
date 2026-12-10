@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:material_ui/material_ui.dart';
 import 'package:noemt_m3e/noemt_m3e.dart';
 
@@ -12,6 +11,7 @@ import '../services/music_audio_handler.dart';
 import '../theme.dart';
 import 'artwork_image.dart';
 import 'artwork_palette.dart';
+import 'lyrics_view.dart';
 import 'playback_clock.dart';
 import 'state_views.dart';
 
@@ -528,6 +528,10 @@ class _NowPlayingViewState extends State<NowPlayingView> {
       lines: _lyrics,
       clock: _clock,
       strings: widget.strings,
+      latency: () {
+        final h = MusicNotifications.instance.audioHandler;
+        return h?.audibleLatency(listening: h.localAudioActive) ?? StreamLatency.silent;
+      },
       onSeekLine: (line) => _run(() => widget.api.seekLyricLine(line.index)),
     );
   }
@@ -764,198 +768,3 @@ class _QueueListState extends State<_QueueList> {
   }
 }
 
-/// Synced lyrics: active line emphasised, smooth auto-follow, tap to seek.
-/// Scrolling by hand pauses auto-follow until "Follow lyrics" is tapped.
-class LyricsView extends StatefulWidget {
-  const LyricsView({
-    super.key,
-    required this.lines,
-    required this.clock,
-    required this.strings,
-    required this.onSeekLine,
-  });
-  final List<LyricLine> lines;
-  final ValueListenable<double> clock;
-  final AppStrings strings;
-  final ValueChanged<LyricLine> onSeekLine;
-
-  @override
-  State<LyricsView> createState() => _LyricsViewState();
-}
-
-class _LyricsViewState extends State<LyricsView> {
-  final _scroll = ScrollController();
-  final _activeKey = GlobalKey();
-  int _active = -1;
-  bool _follow = true;
-  bool _programmatic = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _active = LyricLine.activeIndex(widget.lines, widget.clock.value);
-    widget.clock.addListener(_onTick);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToActive(false));
-  }
-
-  @override
-  void didUpdateWidget(covariant LyricsView old) {
-    super.didUpdateWidget(old);
-    if (old.clock != widget.clock) {
-      old.clock.removeListener(_onTick);
-      widget.clock.addListener(_onTick);
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.clock.removeListener(_onTick);
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  void _onTick() {
-    final next = LyricLine.activeIndex(widget.lines, widget.clock.value);
-    if (next == _active) return; // rebuild only when the line changes
-    setState(() => _active = next);
-    if (_follow) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _scrollToActive(true),
-      );
-    }
-  }
-
-  Future<void> _scrollToActive(bool animate) async {
-    if (!mounted || _active < 0 || !_scroll.hasClients) return;
-    var ctx = _activeKey.currentContext;
-    if (ctx == null) {
-      // Active line not built yet (far away): jump near it first.
-      final pos = _scroll.position;
-      final estimate =
-          (pos.maxScrollExtent + pos.viewportDimension) /
-          widget.lines.length *
-          _active;
-      _scroll.jumpTo(
-        (estimate - pos.viewportDimension * 0.35).clamp(
-          0.0,
-          pos.maxScrollExtent,
-        ),
-      );
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted) return;
-      ctx = _activeKey.currentContext;
-      if (ctx == null || !ctx.mounted) return;
-    }
-    _programmatic = true;
-    try {
-      await Scrollable.ensureVisible(
-        ctx,
-        alignment: 0.35,
-        duration: animate ? Motion.slow : Duration.zero,
-        curve: Curves.easeInOutCubic,
-      );
-    } finally {
-      _programmatic = false;
-    }
-  }
-
-  bool _onScroll(ScrollNotification n) {
-    if (n is UserScrollNotification && !_programmatic && _follow) {
-      if (n.direction != ScrollDirection.idle) {
-        setState(() => _follow = false);
-      }
-    }
-    return false;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final base = theme.textTheme.headlineSmall!.copyWith(height: 1.3);
-    final timed = widget.lines.any((l) => l.startSec != null);
-    return Stack(
-      children: [
-        NotificationListener<ScrollNotification>(
-          onNotification: _onScroll,
-          child: ListView.builder(
-            controller: _scroll,
-            padding: const EdgeInsets.fromLTRB(
-              Space.xl,
-              Space.xl,
-              Space.xl,
-              160,
-            ),
-            itemCount: widget.lines.length,
-            itemBuilder: (_, i) {
-              final line = widget.lines[i];
-              final active = i == _active;
-              final color = !timed || _active < 0
-                  ? cs.onSurface.withValues(alpha: 0.85)
-                  : active
-                  ? cs.onSurface
-                  : cs.onSurface.withValues(alpha: i < _active ? 0.4 : 0.55);
-              return InkWell(
-                key: active ? _activeKey : null,
-                borderRadius: BorderRadius.circular(Radii.control),
-                onTap: () {
-                  tapHaptic();
-                  setState(() => _follow = true);
-                  widget.onSeekLine(line);
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: Space.sm,
-                    horizontal: Space.xs,
-                  ),
-                  child: AnimatedDefaultTextStyle(
-                    duration: Motion.medium,
-                    style: base.copyWith(
-                      color: color,
-                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(line.text.isEmpty ? '♪' : line.text),
-                        if (line.translation.isNotEmpty)
-                          Text(
-                            line.translation,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: color.withValues(alpha: color.a * 0.8),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: Space.lg,
-          child: Center(
-            child: AnimatedSwitcher(
-              duration: Motion.medium,
-              child: !_follow && timed
-                  ? FilledButton.tonalIcon(
-                      key: const ValueKey('follow'),
-                      onPressed: () {
-                        tapHaptic();
-                        setState(() => _follow = true);
-                        _scrollToActive(true);
-                      },
-                      icon: const Icon(Icons.my_location_rounded),
-                      label: Text(widget.strings.tr('follow_lyrics')),
-                    )
-                  : const SizedBox.shrink(),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}

@@ -296,16 +296,19 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
     )..start();
   }
 
-  Future<void> _toggleAudioStream() async {
+  /// [announce]: the user pressed the listen-here button; explain what the mode does (like the iOS app).
+  Future<void> _toggleAudioStream({bool announce = false}) async {
     final handler = MusicNotifications.instance.audioHandler;
     if (handler == null) return;
     if (_localAudio) {
       await handler.stop();
       if (mounted) setState(() => _localAudio = false);
+      if (announce) _toast(strings.tr('listen_here_off_toast'));
     } else {
       await handler.startAudioStream(() => widget.api.authHeaders);
       handler.syncState(_state);
       if (mounted) setState(() => _localAudio = true);
+      if (announce) _toast(strings.tr('listen_here_on_toast'));
     }
   }
 
@@ -509,7 +512,7 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
     localAudio: _localAudio,
     onToggleAudio: () {
       tapHaptic();
-      _run(_toggleAudioStream);
+      _run(() => _toggleAudioStream(announce: true));
     },
     onHandoff: _continuity == null ? null : _showHandoff,
     onAux: () => showAuxPartySheet(
@@ -531,7 +534,7 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
           liveState: _liveState,
           strings: strings,
           localAudio: _localAudio,
-          onToggleAudioStream: () => _run(_toggleAudioStream),
+          onToggleAudioStream: () => _run(() => _toggleAudioStream(announce: true)),
         ),
       ),
     );
@@ -678,7 +681,7 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
                   liveState: _liveState,
                   strings: strings,
                   localAudio: _localAudio,
-                  onToggleAudioStream: () => _run(_toggleAudioStream),
+                  onToggleAudioStream: () => _run(() => _toggleAudioStream(announce: true)),
                   embedded: true,
                 ),
               ),
