@@ -86,6 +86,7 @@ class _NoemtMusicAppState extends State<NoemtMusicApp> {
         language: language,
         userKey: s.userKey,
         isAdmin: s.isAdmin,
+        offline: s.offline,
       ),
     );
   }
