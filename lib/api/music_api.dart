@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import '../auth/sso_client.dart';
 import '../models/music_models.dart';
+import '../offline/offline_store.dart';
 
 class UnauthorizedException implements Exception {
   const UnauthorizedException();
@@ -112,6 +113,19 @@ class MusicApi {
   }
 
   Uri auxStreamUri() => Uri.parse('$kMediaOrigin/app/api/aux/tv/stream');
+
+  // --- Saved music (own uploads only; Apple Music is never saveable) ---
+
+  Future<List<OfflineTrack>> offlineLibrary() async {
+    final d = await _getJson('/app/api/offline/library');
+    final raw = d['tracks'];
+    if (raw is! List) return const [];
+    return raw.map(OfflineTrack.fromJson).whereType<OfflineTrack>().toList();
+  }
+
+  Uri offlineAudioUri(String id) => Uri.parse(
+    '$kMediaOrigin/app/api/offline/tracks/${Uri.encodeComponent(id)}/audio',
+  );
 
   // --- Apple Music player & catalog ---
 

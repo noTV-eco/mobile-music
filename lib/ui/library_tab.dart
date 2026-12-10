@@ -76,6 +76,7 @@ class LibraryView extends StatefulWidget {
     required this.onOpen,
     required this.onMenu,
     required this.onBrowse,
+    this.onDownloads,
   });
 
   final AppStrings strings;
@@ -91,6 +92,7 @@ class LibraryView extends StatefulWidget {
   final ValueChanged<MusicTrack> onOpen;
   final ValueChanged<MusicTrack> onMenu;
   final VoidCallback onBrowse;
+  final VoidCallback? onDownloads;
 
   /// Lists shorter than this get no index.
   static const int indexThreshold = 24;
@@ -287,6 +289,13 @@ class _LibraryViewState extends State<LibraryView> {
           LargeTitle(
             title: s.tr('tab_library'),
             padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.xs, 0),
+            trailing: widget.onDownloads == null
+                ? null
+                : IconButton(
+                    tooltip: s.tr('dl_title'),
+                    icon: const Icon(Icons.download_for_offline_outlined),
+                    onPressed: widget.onDownloads,
+                  ),
           ),
           TextTabs<String>(
             values: libraryKinds,

@@ -18,6 +18,7 @@ import '../services/music_audio_handler.dart';
 import '../theme.dart';
 import 'account_tab.dart';
 import 'home_tab.dart';
+import 'downloads_screen.dart';
 import 'library_tab.dart';
 import 'mini_player.dart';
 import 'now_playing_sheet.dart';
@@ -443,7 +444,17 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
     onOpen: _openItem,
     onMenu: _openMenu,
     onBrowse: () => _selectTab(0),
+    onDownloads: _openDownloads,
   );
+
+  void _openDownloads() {
+    tapHaptic();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => DownloadsScreen(api: widget.api, strings: strings),
+      ),
+    );
+  }
 
   Widget _searchTab() => SearchView(
     strings: strings,
@@ -508,6 +519,7 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
       onToast: _toast,
     ),
     onSignOut: _signOut,
+    onDownloads: _openDownloads,
   );
 
   void _openNowPlaying() {

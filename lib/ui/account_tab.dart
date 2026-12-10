@@ -16,6 +16,7 @@ class AccountView extends StatelessWidget {
     required this.onHandoff,
     required this.onAux,
     required this.onSignOut,
+    this.onDownloads,
   });
 
   final AppStrings strings;
@@ -25,6 +26,7 @@ class AccountView extends StatelessWidget {
   final VoidCallback? onHandoff;
   final VoidCallback onAux;
   final VoidCallback onSignOut;
+  final VoidCallback? onDownloads;
 
   @override
   Widget build(BuildContext context) {
@@ -94,6 +96,14 @@ class AccountView extends StatelessWidget {
                 value: localAudio,
                 onChanged: (_) => onToggleAudio(),
               ),
+              if (onDownloads != null)
+                ListTile(
+                  leading: const Icon(Icons.download_for_offline_outlined),
+                  title: Text(s.tr('dl_title')),
+                  subtitle: Text(s.tr('dl_entry_sub')),
+                  trailing: chevron,
+                  onTap: onDownloads,
+                ),
               ListTile(
                 leading: const Icon(Icons.devices_rounded),
                 title: Text(s.tr('device_handoff')),

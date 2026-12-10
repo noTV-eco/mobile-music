@@ -65,6 +65,15 @@ class MusicAudioHandler extends BaseAudioHandler {
   int _reconnectAttempts = 0;
   Map<String, String> Function()? _headersProvider;
 
+  /// Own (saved or saveable) track playing on this phone instead of the live
+  /// stream. Plays from the local file when there is one.
+  bool _local = false;
+  final ValueNotifier<String?> localTrackId = ValueNotifier(null);
+  bool get ownTrackActive => _local;
+  Stream<PlayerState> get playerStateStream => _player.playerStateStream;
+  Stream<Duration> get positionStream => _player.positionStream;
+  Duration? get duration => _player.duration;
+
   Future<void> Function()? onPlayRequested;
   Future<void> Function()? onPauseRequested;
   Future<void> Function()? onSkipNextRequested;
@@ -75,6 +84,14 @@ class MusicAudioHandler extends BaseAudioHandler {
   bool get localAudioActive => _wantStream;
 
   void _onPlayerState(PlayerState ps) {
+    if (_local) {
+      if (ps.processingState == ProcessingState.completed) {
+        unawaited(stopOwnTrack());
+      } else {
+        _emitLocalState();
+      }
+      return;
+    }
     if (!_wantStream) return;
     if (ps.processingState == ProcessingState.ready && ps.playing) {
       _reconnectAttempts = 0;
@@ -96,6 +113,7 @@ class MusicAudioHandler extends BaseAudioHandler {
     bool fresh = true,
   }) async {
     _headersProvider = headersProvider;
+    if (_local) await stopOwnTrack();
     _wantStream = true;
     _reconnectAttempts = 0;
     _reconnectTimer?.cancel();
@@ -181,10 +199,81 @@ class MusicAudioHandler extends BaseAudioHandler {
     );
   }
 
+  /// Play one of the account's own tracks on this phone: from [file] when it
+  /// is saved, otherwise from [url]. Stops the live stream on this phone (the
+  /// server keeps its own playback; other devices are not touched).
+  Future<void> playOwnTrack({
+    required String id,
+    required String title,
+    String artist = '',
+    String? filePath,
+    Uri? url,
+    Map<String, String> headers = const {},
+  }) async {
+    assert(filePath != null || url != null);
+    if (_wantStream) await stopAudioStream();
+    _local = true;
+    localTrackId.value = id;
+    mediaItem.add(MediaItem(id: 'own:$id', title: title, artist: artist));
+    try {
+      await _player.stop();
+      await _player.setAudioSource(
+        filePath != null
+            ? AudioSource.file(filePath)
+            : AudioSource.uri(url!, headers: headers),
+      );
+      if (!_local || localTrackId.value != id) return;
+      unawaited(_player.play());
+      _emitLocalState(playing: true);
+    } catch (_) {
+      await stopOwnTrack();
+      rethrow;
+    }
+  }
+
+  Future<void> stopOwnTrack() async {
+    if (!_local) return;
+    _local = false;
+    localTrackId.value = null;
+    try {
+      await _player.stop();
+    } catch (_) {}
+    playbackState.add(
+      playbackState.value.copyWith(
+        playing: false,
+        speed: 0.0,
+        processingState: AudioProcessingState.idle,
+      ),
+    );
+  }
+
+  void _emitLocalState({bool? playing}) {
+    final on = playing ?? _player.playing;
+    playbackState.add(
+      PlaybackState(
+        controls: [on ? MediaControl.pause : MediaControl.play, MediaControl.stop],
+        androidCompactActionIndices: const [0],
+        systemActions: const {
+          MediaAction.seek,
+          MediaAction.play,
+          MediaAction.pause,
+          MediaAction.playPause,
+          MediaAction.stop,
+        },
+        processingState: AudioProcessingState.ready,
+        playing: on,
+        speed: on ? 1.0 : 0.0,
+        updatePosition: _player.position,
+      ),
+    );
+  }
+
   void syncState(AppleState st) {
     final resumed = !_serverPlaying && st.playing;
     final paused = _serverPlaying && !st.playing;
     _serverPlaying = st.playing;
+    // An own track owns the notification while it plays.
+    if (_local) return;
     if (_wantStream && resumed && !_player.playing) {
       unawaited(_openFreshStream().catchError((_) {}));
     } else if (_wantStream && paused) {
@@ -235,6 +324,11 @@ class MusicAudioHandler extends BaseAudioHandler {
 
   @override
   Future<void> play() async {
+    if (_local) {
+      unawaited(_player.play());
+      _emitLocalState(playing: true);
+      return;
+    }
     if (!_serverPlaying) {
       await onPlayRequested?.call();
     }
@@ -245,6 +339,11 @@ class MusicAudioHandler extends BaseAudioHandler {
 
   @override
   Future<void> pause() async {
+    if (_local) {
+      await _player.pause();
+      _emitLocalState(playing: false);
+      return;
+    }
     if (_serverPlaying) {
       await onPauseRequested?.call();
     }
@@ -257,21 +356,35 @@ class MusicAudioHandler extends BaseAudioHandler {
 
   @override
   Future<void> skipToNext() async {
+    if (_local) return;
     await onSkipNextRequested?.call();
   }
 
   @override
   Future<void> skipToPrevious() async {
+    if (_local) {
+      await _player.seek(Duration.zero);
+      return;
+    }
     await onSkipPrevRequested?.call();
   }
 
   @override
   Future<void> seek(Duration position) async {
+    if (_local) {
+      await _player.seek(position);
+      _emitLocalState();
+      return;
+    }
     await onSeekRequested?.call(position);
   }
 
   @override
   Future<void> stop() async {
+    if (_local) {
+      await stopOwnTrack();
+      return;
+    }
     await stopAudioStream();
     onLocalAudioStopped?.call();
     playbackState.add(
@@ -291,6 +404,7 @@ class MusicAudioHandler extends BaseAudioHandler {
     await _eventSub?.cancel();
     await _player.dispose();
     streamState.dispose();
+    localTrackId.dispose();
   }
 }
 
