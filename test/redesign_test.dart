@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:noemt_m3e/noemt_m3e.dart';
 
 import 'package:noemt_music/l10n/app_strings.dart';
 import 'package:noemt_music/models/music_models.dart';
@@ -58,49 +59,24 @@ void main() {
     });
   });
 
-  group('sleeveGround', () {
-    test('text on any artwork ground reaches AA contrast', () {
-      for (var hue = 0.0; hue < 360; hue += 15) {
-        for (final l in [0.2, 0.45, 0.5, 0.55, 0.8]) {
-          final art = HSLColor.fromAHSL(1, hue, 0.9, l).toColor();
-          final g = NoemtTheme.sleeveGround(art);
-          expect(g.contrast, greaterThanOrEqualTo(4.5), reason: '$art');
-          expect(g.on, anyOf(Colors.white, Colors.black));
-        }
-      }
+  group('artwork colour', () {
+    test('the player takes its scheme from the cover, in the account style', () {
+      const navy = Color(0xFF102040);
+      const account = AccountTheme(scheme: 'vibrant');
+      final t = NoemtTheme.forArtwork(navy, account, Brightness.dark);
+      expect(t.colorScheme.brightness, Brightness.dark);
+      expect(identical(t, NoemtTheme.forArtwork(navy, account, Brightness.dark)), isTrue);
+      final hue = HSLColor.fromColor(t.colorScheme.primary).hue;
+      expect(hue, closeTo(220, 30));
+      expect(contrastRatio(t.colorScheme.onSurface, t.colorScheme.surface), greaterThan(4.5));
     });
 
-    test('keeps the hue and picks the readable text colour', () {
-      final navy = NoemtTheme.sleeveGround(const Color(0xFF102040));
-      expect(navy.on, Colors.white);
-      expect(HSLColor.fromColor(navy.ground).hue, closeTo(220, 2));
-      final lemon = NoemtTheme.sleeveGround(const Color(0xFFF4E04D));
-      expect(lemon.on, Colors.black);
-    });
-
-    test('the ground sits apart from the artwork colour', () {
-      const art = Color(0xFF2E7D5B);
-      final g = NoemtTheme.sleeveGround(art);
-      final d =
-          (HSLColor.fromColor(g.ground).lightness -
-                  HSLColor.fromColor(art).lightness)
-              .abs();
-      expect(d, greaterThanOrEqualTo(NoemtTheme.minArtworkOffset - 0.001));
-    });
-
-    test('no artwork gives a neutral grey ground', () {
-      final g = NoemtTheme.sleeveGround(null);
-      expect(HSLColor.fromColor(g.ground).saturation, 0);
-      expect(g.contrast, greaterThanOrEqualTo(4.5));
-    });
-
-    test('ground themes are cached and use the text colour throughout', () {
-      final g = NoemtTheme.sleeveGround(const Color(0xFF102040));
-      final t = NoemtTheme.onGround(g);
-      expect(identical(t, NoemtTheme.onGround(g)), isTrue);
-      expect(t.colorScheme.surface, g.ground);
-      expect(t.colorScheme.onSurface, g.on);
-      expect(t.colorScheme.primary, g.on);
+    test('no artwork falls back to the app theme', () {
+      const account = AccountTheme();
+      expect(
+        identical(NoemtTheme.forArtwork(null, account, Brightness.light), NoemtM3e.theme(account, Brightness.light)),
+        isTrue,
+      );
     });
   });
 

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:noemt_m3e/noemt_m3e.dart';
 
 import '../l10n/app_strings.dart';
 import '../theme.dart';
@@ -120,6 +121,7 @@ class AccountView extends StatelessWidget {
                 onTap: onAux,
               ),
               heading(s.tr('account_section')),
+              const AppearanceTile(),
               ListTile(
                 leading: Icon(Icons.logout_rounded, color: cs.error),
                 title: Text(

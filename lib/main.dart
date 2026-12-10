@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:noemt_m3e/noemt_m3e.dart';
 
 import 'api/music_api.dart';
 import 'l10n/app_strings.dart';
@@ -29,13 +30,26 @@ class NoemtMusicApp extends StatefulWidget {
 class _NoemtMusicAppState extends State<NoemtMusicApp> {
   late final SsoClient _sso = widget.sso ?? SsoClient();
   late final MusicApi _api = MusicApi(sso: _sso);
+  late final AccountThemeController _theme = AccountThemeController(
+    headers: () => ssoCookieHeaders(_sso.cookie),
+    fallbackSeed: kMusicAccent,
+    onLanguage: _onAccountLanguage,
+    onSignedOut: _check,
+  );
   SessionInfo? _session;
   bool _checking = true;
 
   @override
   void initState() {
     super.initState();
+    _theme.start();
     _check();
+  }
+
+  @override
+  void dispose() {
+    _theme.dispose();
+    super.dispose();
   }
 
   Future<void> _check() async {
@@ -46,23 +60,50 @@ class _NoemtMusicAppState extends State<NoemtMusicApp> {
           _session = s.authenticated ? s : null;
           _checking = false;
         });
+        _syncTheme();
       }
     } catch (_) {
       if (mounted) setState(() => _checking = false);
     }
   }
 
+  void _syncTheme() => _session == null ? _theme.disconnect() : _theme.connect();
+
+  void _setSession(SessionInfo? s) {
+    setState(() => _session = s);
+    _syncTheme();
+  }
+
+  /// The account language changed on another device: follow it without a restart.
+  void _onAccountLanguage(String language) {
+    final s = _session;
+    if (s == null || s.language == language || !mounted) return;
+    setState(
+      () => _session = SessionInfo(
+        authenticated: s.authenticated,
+        email: s.email,
+        displayName: s.displayName,
+        language: language,
+        userKey: s.userKey,
+        isAdmin: s.isAdmin,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return AccountThemeBuilder(
+      controller: _theme,
+      builder: (context, light, dark, mode) => MaterialApp(
       title: 'noTV Music',
       debugShowCheckedModeBanner: false,
       locale: Locale(resolveAppLanguage(_session?.language)),
       supportedLocales: const [Locale('en'), Locale('de')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: NoemtTheme.light(),
-      darkTheme: NoemtTheme.dark(),
-      themeMode: ThemeMode.system,
+      theme: light,
+      darkTheme: dark,
+      themeMode: mode,
+      builder: M3eScale.wrap,
       home: AnimatedSwitcher(
         duration: Motion.slow,
         switchInCurve: Motion.curve,
@@ -78,15 +119,16 @@ class _NoemtMusicAppState extends State<NoemtMusicApp> {
                       key: const ValueKey('login'),
                       strings: AppStrings.forSessionLanguage(null),
                       sso: _sso,
-                      onSignedIn: (s) => setState(() => _session = s),
+                      onSignedIn: _setSession,
                     )
                   : MusicHomeShell(
                       key: const ValueKey('home'),
                       api: _api,
                       sso: _sso,
                       session: _session!,
-                      onSignedOut: () => setState(() => _session = null),
+                      onSignedOut: () => _setSession(null),
                     )),
+      ),
       ),
     );
   }

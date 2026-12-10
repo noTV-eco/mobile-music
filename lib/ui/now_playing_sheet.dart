@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:material_ui/material_ui.dart';
+import 'package:noemt_m3e/noemt_m3e.dart';
 
 import '../api/music_api.dart';
 import '../l10n/app_strings.dart';
@@ -80,7 +81,7 @@ class _NowPlayingViewState extends State<NowPlayingView> {
   /// The player theme for the current artwork ground. Helpers that build
   /// with the State's own context (which sits above the Theme override) must
   /// read this instead.
-  ThemeData _theme = NoemtTheme.onGround(NoemtTheme.sleeveGround(null));
+  ThemeData _theme = NoemtTheme.dark();
 
   String tr(String key, [Map<String, Object?> p = const {}]) =>
       widget.strings.tr(key, p);
@@ -555,8 +556,10 @@ class _NowPlayingViewState extends State<NowPlayingView> {
   Widget build(BuildContext context) {
     return ArtworkColorBuilder(
       url: _state.sizedArtwork(120),
-      builder: (context, tint) => Theme(
-        data: NoemtTheme.onGround(NoemtTheme.sleeveGround(tint)),
+      builder: (context, tint) => AnimatedTheme(
+        duration: M3eMotion.of(context, Motion.slow),
+        curve: Motion.curve,
+        data: NoemtTheme.forArtwork(tint, accountThemeOf(context), Theme.of(context).brightness),
         child: Builder(builder: _buildThemed),
       ),
     );
@@ -578,7 +581,12 @@ class _NowPlayingViewState extends State<NowPlayingView> {
         final panes = isWide
             ? [_lyricsPane(), _queuePane()]
             : [_playerPane(), _lyricsPane(), _queuePane()];
-        final bar = TabBar(tabs: tabs, isScrollable: true);
+        final bar = TabBar(
+          tabs: tabs,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          labelPadding: const EdgeInsets.symmetric(horizontal: Space.md),
+        );
         final tabsInAppBar = !widget.embedded && !isWide;
         final tabbed = Column(
           children: [

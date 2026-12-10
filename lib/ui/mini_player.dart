@@ -4,7 +4,6 @@ import '../l10n/app_strings.dart';
 import '../models/music_models.dart';
 import '../theme.dart';
 import 'artwork_image.dart';
-import 'music_widgets.dart';
 import 'now_playing_sheet.dart' show kNowPlayingArtHero;
 import 'playback_clock.dart';
 
@@ -44,7 +43,7 @@ class MiniPlayer extends StatelessWidget {
         if ((d.primaryVelocity ?? 0) < -200) onOpen();
       },
       child: Material(
-        color: NoemtTheme.raised(theme.brightness),
+        color: NoemtTheme.raised(theme.colorScheme),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -137,8 +136,17 @@ class MiniPlayer extends StatelessWidget {
   }
 }
 
-/// Phone navigation: a flat, full-width bar of text labels. The selected
-/// destination is darker, semibold and marked by an accent rule on top.
+/// Icons per destination (home, library, search, account), outlined / filled when selected.
+const List<(IconData, IconData)> kMusicNavIcons = [
+  (Icons.home_outlined, Icons.home_rounded),
+  (Icons.library_music_outlined, Icons.library_music_rounded),
+  (Icons.search_rounded, Icons.saved_search_rounded),
+  (Icons.account_circle_outlined, Icons.account_circle_rounded),
+];
+
+(IconData, IconData) _navIcon(int i) => i < kMusicNavIcons.length ? kMusicNavIcons[i] : (Icons.circle_outlined, Icons.circle);
+
+/// Phone navigation: the M3E navigation bar (tonal pill indicator, icon + label).
 class MusicTabBar extends StatelessWidget {
   const MusicTabBar({
     super.key,
@@ -153,34 +161,22 @@ class MusicTabBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: cs.surface,
-        border: Border(top: BorderSide(color: cs.outlineVariant)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Row(
-          children: [
-            for (var i = 0; i < labels.length; i++)
-              Expanded(
-                child: TextTab(
-                  label: labels[i],
-                  selected: i == selected,
-                  ruleOnTop: true,
-                  onTap: () => onSelect(i),
-                ),
-              ),
-          ],
-        ),
-      ),
+    return NavigationBar(
+      selectedIndex: selected,
+      onDestinationSelected: onSelect,
+      destinations: [
+        for (var i = 0; i < labels.length; i++)
+          NavigationDestination(
+            icon: Icon(_navIcon(i).$1),
+            selectedIcon: Icon(_navIcon(i).$2),
+            label: labels[i],
+          ),
+      ],
     );
   }
 }
 
-/// Tablet navigation: the same text destinations stacked in a column, the
-/// selected one marked by an accent rule on its left.
+/// Tablet navigation: an M3E navigation rail, labelled and extended on wide screens.
 class MusicSideNav extends StatelessWidget {
   const MusicSideNav({
     super.key,
@@ -197,69 +193,30 @@ class MusicSideNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final extended = MediaQuery.sizeOf(context).width >= 840;
     final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    return Container(
-      width: 200,
-      decoration: BoxDecoration(
-        color: cs.surface,
-        border: Border(right: BorderSide(color: cs.outlineVariant)),
-      ),
-      child: SafeArea(
-        right: false,
-        child: ListView(
-          padding: const EdgeInsets.symmetric(vertical: Space.lg),
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                Space.lg + 2,
-                Space.sm,
-                Space.lg,
-                Space.lg,
-              ),
-              child: Text(
-                title,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+    return SafeArea(
+      right: false,
+      child: NavigationRail(
+        extended: extended,
+        minExtendedWidth: 200,
+        labelType: extended ? NavigationRailLabelType.none : NavigationRailLabelType.all,
+        leading: extended
+            ? Padding(
+                padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.lg, Space.lg),
+                child: Text(title, style: theme.textTheme.titleLarge),
+              )
+            : const SizedBox(height: Space.sm),
+        selectedIndex: selected,
+        onDestinationSelected: onSelect,
+        destinations: [
+          for (var i = 0; i < labels.length; i++)
+            NavigationRailDestination(
+              icon: Icon(_navIcon(i).$1),
+              selectedIcon: Icon(_navIcon(i).$2),
+              label: Text(labels[i]),
             ),
-            for (var i = 0; i < labels.length; i++)
-              Semantics(
-                selected: i == selected,
-                button: true,
-                child: InkWell(
-                  onTap: () => onSelect(i),
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    alignment: Alignment.centerLeft,
-                    padding: const EdgeInsets.only(left: Space.lg),
-                    decoration: BoxDecoration(
-                      border: Border(
-                        left: BorderSide(
-                          color: i == selected
-                              ? cs.primary
-                              : Colors.transparent,
-                          width: 2,
-                        ),
-                      ),
-                    ),
-                    child: Text(
-                      labels[i],
-                      style: theme.textTheme.bodyLarge?.copyWith(
-                        fontWeight: i == selected
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                        color: i == selected
-                            ? cs.onSurface
-                            : cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
+        ],
       ),
     );
   }

@@ -649,7 +649,7 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
         if (!sidePanel)
           DecoratedBox(
             decoration: BoxDecoration(
-              color: NoemtTheme.raised(theme.brightness),
+              color: NoemtTheme.raised(theme.colorScheme),
             ),
             child: SafeArea(top: false, left: false, child: _miniPlayer()),
           ),
