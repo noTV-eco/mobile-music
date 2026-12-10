@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:noemt_m3e/noemt_m3e.dart';
 
 import '../api/music_api.dart';
 import '../l10n/app_strings.dart';
@@ -78,13 +79,18 @@ class StatusView extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         ExcludeSemantics(
-          child: Icon(
-            icon,
-            size: compact ? 36 : 44,
-            color: cs.onSurfaceVariant,
+          child: M3eShapeAvatar(
+            spec: M3eShapeSpec.cookie9,
+            size: compact ? 64 : 88,
+            background: cs.secondaryContainer,
+            child: Icon(
+              icon,
+              size: compact ? 28 : 36,
+              color: cs.onSecondaryContainer,
+            ),
           ),
         ),
-        SizedBox(height: compact ? Space.sm : Space.md),
+        SizedBox(height: compact ? Space.md : Space.lg),
         Text(
           title,
           textAlign: TextAlign.center,
