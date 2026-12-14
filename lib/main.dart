@@ -99,7 +99,7 @@ class _NoemtMusicAppState extends State<NoemtMusicApp> {
       title: 'noTV Music',
       debugShowCheckedModeBanner: false,
       locale: Locale(resolveAppLanguage(_session?.language)),
-      supportedLocales: const [Locale('en'), Locale('de')],
+      supportedLocales: const [Locale('en'), Locale('de'), Locale('ru')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: light,
       darkTheme: dark,
