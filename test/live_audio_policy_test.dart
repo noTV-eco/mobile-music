@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:noemt_music/services/live_audio_policy.dart';
 import 'package:noemt_music/services/music_audio_handler.dart';
 
@@ -12,7 +14,75 @@ class _PausedOutput extends Fake implements AudioPlayer {
   Future<void> dispose() async {}
 }
 
+class _PreparedOutput extends _PausedOutput {
+  int starts = 0;
+  int loads = 0;
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<Duration?> setAudioSource(
+    AudioSource source, {
+    bool preload = true,
+    int? initialIndex,
+    Duration? initialPosition,
+  }) async {
+    loads++;
+    return null;
+  }
+
+  @override
+  Future<void> play() async {
+    starts++;
+  }
+}
+
 void main() {
+  for (final accepted in [true, false]) {
+    test('prepare silent audio, then finish once with ACK=$accepted', () async {
+      final player = _PreparedOutput();
+      final handler = MusicAudioHandler(player: player);
+      addTearDown(handler.dispose);
+      var stops = 0;
+      handler.onLocalAudioStopped = () => stops++;
+      await http.runWithClient(
+        () => handler.startAudioStream(() => {}, prepareOnly: true),
+        () => MockClient((_) async => http.Response('', 200)),
+      );
+      await handler.play();
+      await handler.refreshAfterDiscontinuity();
+      expect(player.loads, 1);
+      expect(player.starts, 0);
+      await handler.finishHandoff(accepted);
+      await handler.finishHandoff(accepted);
+      expect(player.starts, accepted ? 1 : 0);
+      expect(handler.localAudioActive, accepted);
+      expect(stops, 0);
+      await handler.stopOnAppClose();
+      expect(stops, accepted ? 1 : 0);
+    });
+  }
+
+  test('only explicit media Stop dispatches the account command', () async {
+    final handler = MusicAudioHandler(player: _PausedOutput());
+    addTearDown(handler.dispose);
+    var requests = 0;
+    handler.onStopRequested = () async {
+      requests++;
+      await handler.stopLocal();
+    };
+    await handler.startAudioStream(() => {}, playing: false);
+    await handler.stopLocal();
+    await handler.startAudioStream(() => {}, playing: false);
+    await handler.stopOnAppClose();
+    expect(requests, 0);
+    await handler.startAudioStream(() => {}, playing: false);
+    await handler.stop();
+    expect(requests, 1);
+    expect(handler.localAudioActive, isFalse);
+  });
+
   test('a paused handoff selects this device without opening or stopping a source', () async {
     final handler = MusicAudioHandler(player: _PausedOutput());
     addTearDown(handler.dispose);

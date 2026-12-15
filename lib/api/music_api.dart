@@ -32,6 +32,7 @@ class MusicApi {
   final SsoClient _sso;
   final http.Client _http;
   Future<void> Function()? onAudioDiscontinuity;
+  int _lastSentAt = 0;
 
   Map<String, String> get authHeaders => _sso.authHeaders();
   http.Client get httpClient => _http;
@@ -64,8 +65,9 @@ class MusicApi {
 
   Future<Map<String, dynamic>> _postJson(
     String path,
-    Map<String, dynamic> body,
-  ) async {
+    Map<String, dynamic> body, {
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
     final uri = Uri.parse(
       path.startsWith('http') ? path : '$kMediaOrigin$path',
     );
@@ -73,7 +75,7 @@ class MusicApi {
       uri,
       headers: _sso.authHeaders({'Content-Type': 'application/json'}),
       body: jsonEncode(body),
-    ).timeout(const Duration(seconds: 20));
+    ).timeout(timeout);
     if (r.statusCode == 401) throw const UnauthorizedException();
     if (r.statusCode >= 400) {
       throw ApiException(r.statusCode, _extractError(r.body, r.statusCode));
@@ -210,6 +212,15 @@ class MusicApi {
   Future<AppleState?> pause() async =>
       _parseNullableState(await appleOp('pause'));
 
+  /// Only the explicit account-wide Stop control should issue this command.
+  Future<AppleState> stop() async {
+    final result = await appleOp('stop');
+    if (result['stopSkipped'] == true || result['ok'] == false) {
+      throw const ApiException(409, 'Playback changed');
+    }
+    return const AppleState(stopped: true);
+  }
+
   Future<AppleState?> skip(int delta) async =>
       _parseNullableState(await appleOp('skip', {'delta': delta}));
 
@@ -304,54 +315,77 @@ class MusicApi {
 
   // --- Continuity / Device Handoff ---
 
-  Future<double?> continuityHeartbeat({
+  Future<({double? serverTime, bool displaced})> continuityHeartbeat({
     required String deviceId,
     required String deviceName,
     String kind = 'phone',
     PlaybackSnapshot? snapshot,
+    bool stopped = false,
   }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _lastSentAt = now > _lastSentAt ? now : _lastSentAt + 1;
     final d = await _postJson('/app/api/continuity/heartbeat', {
+      'mediaType': 'music',
+      if (stopped && snapshot == null) 'stopped': true,
+      'sentAt': _lastSentAt,
       'deviceId': deviceId,
       'deviceName': deviceName,
       'kind': kind,
       'snapshot': snapshot?.toJson(),
     });
     final st = d['serverTime'];
-    return st is num ? st.toDouble() : null;
+    final output = d['output'];
+    final elsewhere = output is Map && output['deviceId'] != deviceId;
+    return (
+      serverTime: st is num ? st.toDouble() : null,
+      displaced: d['pending'] != true &&
+          d['stale'] != true &&
+          (d['granted'] == false || elsewhere),
+    );
   }
 
-  Future<({List<ContinuitySession> sessions, double? serverTime})>
-  continuitySessions({String deviceId = ''}) async {
+  Future<MusicSessions> continuitySessions({String deviceId = ''}) async {
     final qs = deviceId.isNotEmpty
         ? '?deviceId=${Uri.encodeQueryComponent(deviceId)}'
         : '';
     final d = await _getJson('/app/api/continuity/sessions$qs');
-    final list = (d['sessions'] as List? ?? const [])
-        .whereType<Map<String, dynamic>>()
-        .map(ContinuitySession.fromJson)
-        .toList();
-    final st = d['serverTime'];
-    return (sessions: list, serverTime: st is num ? st.toDouble() : null);
+    return MusicSessions.fromJson(d);
+  }
+
+  Future<bool> claimOutput(String deviceId) async {
+    final d = await _postJson('/app/api/continuity/claim-output', {
+      'deviceId': deviceId,
+      'commandId': 'music_${DateTime.now().microsecondsSinceEpoch}',
+    });
+    final output = d['output'];
+    return d['granted'] == true &&
+        d['pending'] != true &&
+        output is Map &&
+        output['deviceId'] == deviceId;
   }
 
   Future<Map<String, dynamic>> handoffTo(
     String targetDeviceId,
     PlaybackSnapshot snapshot,
-  ) {
-    return _postJson('/app/api/continuity/handoff', {
+  ) async {
+    // The target has 25 seconds to prepare playback and acknowledge it.
+    final result = await _postJson('/app/api/continuity/handoff', {
       'targetDeviceId': targetDeviceId,
       'snapshot': snapshot.toJson(),
-    });
+    }, timeout: const Duration(seconds: 32));
+    if (result['ok'] != true) throw const ApiException(409, 'Handoff failed');
+    return result;
   }
 
   Future<void> continuityAck({
     required String handoffId,
     required String deviceId,
   }) async {
-    await _postJson('/app/api/continuity/ack', {
+    final result = await _postJson('/app/api/continuity/ack', {
       'handoffId': handoffId,
       'deviceId': deviceId,
     });
+    if (result['ok'] != true) throw const ApiException(409, 'Handoff expired');
   }
 
   Future<void> continuityQueueAdd({

@@ -118,7 +118,8 @@ class _ContinuitySheetBodyState extends State<_ContinuitySheetBody> {
   @override
   Widget build(BuildContext context) {
     final s = widget.strings;
-    final canHandOff = widget.currentState.bestSongId.isNotEmpty;
+    final canHandOff = widget.currentState.bestSongId.isNotEmpty ||
+        _sessions.any((s) => s.snapshot?.mediaType == 'music');
 
     return SafeArea(
       child: SingleChildScrollView(
@@ -258,7 +259,8 @@ class _ContinuitySheetBodyState extends State<_ContinuitySheetBody> {
                         ),
                       ),
                     FilledButton(
-                      onPressed: _busy || !canHandOff
+                      onPressed: _busy || !canHandOff ||
+                              dev.snapshot?.sourceDeviceId == dev.deviceId
                           ? null
                           : () => _transfer(dev, widget.onHandOff),
                       child: Text(

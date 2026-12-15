@@ -174,6 +174,8 @@ class AppleState {
     this.authorized = false,
     this.playing = false,
     this.playbackState = 0,
+    this.transportPending = false,
+    this.stopped = false,
     this.title = '',
     this.artist = '',
     this.album = '',
@@ -196,6 +198,8 @@ class AppleState {
   final bool authorized;
   final bool playing;
   final int playbackState;
+  final bool transportPending;
+  final bool stopped;
   final String title;
   final String artist;
   final String album;
@@ -247,6 +251,8 @@ class AppleState {
       authorized: authorized ?? this.authorized,
       playing: playing ?? this.playing,
       playbackState: playbackState ?? this.playbackState,
+      transportPending: transportPending,
+      stopped: stopped,
       title: title ?? this.title,
       artist: artist ?? this.artist,
       album: album ?? this.album,
@@ -296,6 +302,9 @@ class AppleState {
           j['isPlaying'] == true ||
           meta['playing'] == true,
       playbackState: _toInt(j['playbackState']),
+      transportPending: j['buffering'] == true ||
+          (j['transport'] is Map && j['transport']['pending'] == true),
+      stopped: j['stopped'] == true && j['stopSkipped'] != true,
       title: (meta['title'] ?? j['title'] ?? '').toString(),
       artist: (meta['artist'] ?? j['artist'] ?? '').toString(),
       album: (meta['album'] ?? j['album'] ?? '').toString(),
@@ -669,6 +678,7 @@ class PlaybackSnapshot {
     this.positionSec = 0.0,
     this.durationSec = 0.0,
     this.paused = false,
+    this.userKey = '',
     this.sourceDeviceId = '',
     this.sourceDeviceName = '',
     this.updatedAt = 0.0,
@@ -682,6 +692,7 @@ class PlaybackSnapshot {
   final double positionSec;
   final double durationSec;
   final bool paused;
+  final String userKey;
   final String sourceDeviceId;
   final String sourceDeviceName;
   final double updatedAt;
@@ -710,6 +721,7 @@ class PlaybackSnapshot {
       positionSec: positionSec ?? this.positionSec,
       durationSec: durationSec,
       paused: paused ?? this.paused,
+      userKey: userKey,
       sourceDeviceId: sourceDeviceId ?? this.sourceDeviceId,
       sourceDeviceName: sourceDeviceName ?? this.sourceDeviceName,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -732,6 +744,7 @@ class PlaybackSnapshot {
       'positionSec': positionSec.clamp(0.0, 86400.0),
       'durationSec': durationSec.clamp(0.0, 86400.0),
       'paused': paused,
+      'userKey': userKey,
       'sourceDeviceId': sourceDeviceId,
       'sourceDeviceName': sourceDeviceName,
       'updatedAt': updatedAt,
@@ -748,6 +761,7 @@ class PlaybackSnapshot {
       positionSec: _toDouble(j['positionSec']),
       durationSec: _toDouble(j['durationSec']),
       paused: j['paused'] == true,
+      userKey: (j['userKey'] ?? '').toString(),
       sourceDeviceId: (j['sourceDeviceId'] ?? '').toString(),
       sourceDeviceName: (j['sourceDeviceName'] ?? '').toString(),
       updatedAt: _toDouble(j['updatedAt']),
@@ -759,6 +773,7 @@ class PlaybackSnapshot {
     required String sourceDeviceId,
     required String sourceDeviceName,
   }) {
+    if (st.transportPending || st.stopped) return null;
     final id = st.bestSongId;
     if (id.isEmpty || !RegExp(r'^[A-Za-z0-9._:-]{1,64}$').hasMatch(id)) {
       return null;
@@ -776,6 +791,55 @@ class PlaybackSnapshot {
       sourceDeviceId: sourceDeviceId,
       sourceDeviceName: sourceDeviceName,
       updatedAt: DateTime.now().millisecondsSinceEpoch / 1000.0,
+    );
+  }
+}
+
+/// Account playback is authoritative. A previous output can still have a
+/// paused device snapshot, which must never become a second takeover option.
+class MusicSessions {
+  const MusicSessions({
+    required this.sessions,
+    required this.serverTime,
+    required this.outputId,
+    required this.hasPlayback,
+    this.music,
+  });
+
+  final List<ContinuitySession> sessions;
+  final double? serverTime;
+  final String outputId;
+  final bool hasPlayback;
+  final PlaybackSnapshot? music;
+
+  factory MusicSessions.fromJson(Map<String, dynamic> data) {
+    final output = data['output'];
+    final playback = data['playback'];
+    final hasPlayback = playback is Map && playback.containsKey('music');
+    final raw = hasPlayback ? playback['music'] : null;
+    final song = raw is Map<String, dynamic> && raw['mediaType'] == 'music'
+        ? PlaybackSnapshot.fromJson(raw)
+        : null;
+    final outputId = output is Map
+        ? (output['deviceId'] ?? '').toString()
+        : '';
+    final sessions = [
+      for (final row in (data['sessions'] as List? ?? const [])
+          .whereType<Map<String, dynamic>>())
+        ContinuitySession.fromJson({
+          ...row,
+          if (hasPlayback)
+            'snapshot': row['deviceId'] == song?.sourceDeviceId
+                ? song?.toJson()
+                : null,
+        }),
+    ];
+    return MusicSessions(
+      sessions: sessions,
+      serverTime: _toNullableDouble(data['serverTime']),
+      outputId: outputId,
+      hasPlayback: hasPlayback,
+      music: song,
     );
   }
 }

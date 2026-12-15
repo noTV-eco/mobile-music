@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -34,6 +35,9 @@ void main() {
 
         final client = MockClient((req) async {
           if (req.url.path.endsWith('/events')) return stream.future;
+          if (req.url.path.endsWith('/sessions')) {
+            return http.Response('{}', 200);
+          }
           expect(req.url.path, endsWith('/handoff'));
           if (eventFirst) {
             deliver();
@@ -61,5 +65,251 @@ void main() {
         expect(paused, [true]);
       },
     );
+  }
+  Future<ContinuityService> service(MockClient client) async {
+    SharedPreferences.setMockInitialValues({
+      'noemt_continuity_device_id': 'phone1',
+    });
+    final devices = ContinuityService(
+      api: MusicApi(
+        sso: SsoClient(store: MemoryCookieStore()),
+        httpClient: client,
+      ),
+      onIncomingHandoff: (_, _) async => false,
+      onPauseHandoff: (_, _) async {},
+      enableSse: false,
+    );
+    addTearDown(devices.dispose);
+    await devices.init();
+    return devices;
+  }
+
+  test('an observer transfers only the canonical music, never the stale device song', () async {
+    final requests = <Map<String, dynamic>>[];
+    final devices = await service(
+      MockClient((request) async {
+        if (request.url.path.endsWith('/sessions')) {
+          return http.Response(
+            jsonEncode({
+              'serverTime': 2000,
+              'output': {'deviceId': 'desktop'},
+              'playback': {
+                'music': {
+                  'mediaType': 'music',
+                  'sourceDeviceId': 'desktop',
+                  'itemId': 'song',
+                  'title': 'Shared song',
+                  'positionSec': 42,
+                  'updatedAt': 1998,
+                },
+                'video': {'mediaType': 'video', 'sourceDeviceId': 'tv-room'},
+              },
+              'sessions': [
+                {'deviceId': 'desktop'},
+                {
+                  'deviceId': 'tv-room',
+                  'kind': 'tv',
+                  'snapshot': {'mediaType': 'music', 'itemId': 'old'},
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        expect(request.url.path, endsWith('/handoff'));
+        requests.add(jsonDecode(request.body) as Map<String, dynamic>);
+        return http.Response('{"ok":true}', 200);
+      }),
+    );
+    final targets = await devices.fetchOtherSessions();
+    expect(targets.first.snapshot!.itemId, 'song');
+    expect(targets.last.snapshot, isNull);
+    expect(await devices.claimLocalOutput(), isFalse);
+    await devices.handoffToDevice(
+      targets.last,
+      const AppleState(songId: 'stale'),
+    );
+    await devices.claimLocalOutput(pullHere: true);
+    expect(requests.map((r) => r['targetDeviceId']), ['tv-room', 'phone1']);
+    for (final request in requests) {
+      expect(request['snapshot']['itemId'], 'song');
+      expect(request['snapshot']['positionSec'], closeTo(44, 1));
+      expect(request['snapshot']['sourceDeviceId'], 'desktop');
+    }
+  });
+
+  test(
+    'only an affirmative, matching output grant permits local streaming',
+    () async {
+      final responses = [
+        {
+          'granted': false,
+          'output': {'deviceId': 'tv-room'},
+        },
+        {
+          'granted': true,
+          'output': {'deviceId': 'tv-room'},
+        },
+        {
+          'granted': true,
+          'pending': true,
+          'output': {'deviceId': 'phone1'},
+        },
+        {
+          'granted': true,
+          'output': {'deviceId': 'phone1'},
+        },
+      ];
+      final devices = await service(
+        MockClient((request) async {
+          if (request.url.path.endsWith('/sessions')) {
+            return http.Response('{}', 200);
+          }
+          expect(request.url.path, endsWith('/claim-output'));
+          expect(jsonDecode(request.body)['commandId'], isNotEmpty);
+          expect(jsonDecode(request.body)['explicit'], isNull);
+          return http.Response(jsonEncode(responses.removeAt(0)), 200);
+        }),
+      );
+      for (final allowed in [false, false, false, true]) {
+        expect(await devices.claimLocalOutput(), allowed);
+      }
+    },
+  );
+
+  test(
+    'only a deliberate release marks a null music snapshot stopped',
+    () async {
+      final beats = <Map<String, dynamic>>[];
+      final devices = await service(
+        MockClient((request) async {
+          beats.add(jsonDecode(request.body) as Map<String, dynamic>);
+          return http.Response('{}', 200);
+        }),
+      );
+      await devices.sendHeartbeat(const AppleState(), localAudioActive: true);
+      await devices.sendHeartbeat(
+        const AppleState(songId: 'song'),
+        localAudioActive: true,
+      );
+      await devices.sendHeartbeat(const AppleState(), localAudioActive: false);
+      await devices.sendHeartbeat(
+        const AppleState(),
+        localAudioActive: false,
+        stopped: true,
+      );
+      for (final fields in [
+        {'buffering': true},
+        {
+          'transport': {'pending': true},
+        },
+        {'stopped': true},
+      ]) {
+        final state = AppleState.fromJson({'id': 'song', ...fields});
+        await devices.sendHeartbeat(state, localAudioActive: true);
+      }
+      expect(beats.map((b) => b['mediaType']), ['music', 'music', 'music']);
+      expect(beats[1]['snapshot'], isNull);
+      expect(beats[1].containsKey('stopped'), isFalse);
+      expect(beats.first['snapshot']['paused'], isTrue);
+      expect(beats.last['snapshot'], isNull);
+      expect(beats.last['stopped'], isTrue);
+      expect(beats.last['sentAt'], greaterThan(beats.first['sentAt'] as int));
+    },
+  );
+
+  test('pending replies keep audio, an output conflict silences it without stopping', () async {
+    SharedPreferences.setMockInitialValues({});
+    var paused = 0;
+    final requests = <Map<String, dynamic>>[];
+    final client = MockClient((req) async {
+      requests.add(jsonDecode(req.body) as Map<String, dynamic>);
+      return http.Response(
+        jsonEncode({
+          'output': {'deviceId': 'other-tv', 'explicit': true},
+          'granted': false,
+          'pending': requests.length == 1,
+        }),
+        200,
+      );
+    });
+    final devices = ContinuityService(
+      api: MusicApi(
+        sso: SsoClient(store: MemoryCookieStore()),
+        httpClient: client,
+      ),
+      onIncomingHandoff: (_, _) async => false,
+      onPauseHandoff: (_, keepWorker) async {
+        expect(keepWorker, isTrue);
+        paused++;
+      },
+      enableSse: false,
+    );
+    addTearDown(devices.dispose);
+    await devices.init();
+    const state = AppleState(songId: 'song', playing: true);
+    await devices.sendHeartbeat(state, localAudioActive: true);
+    expect(paused, 0);
+    await devices.sendHeartbeat(state, localAudioActive: true);
+    expect(paused, 1);
+    expect(requests, hasLength(2));
+    expect(requests.any((request) => request.containsKey('stopped')), isFalse);
+  });
+
+  test('pause preserves the song, explicit account Stop clears it', () async {
+    final operations = <String>[];
+    final client = MockClient((req) async {
+      operations.add(jsonDecode(req.body)['operation'] as String);
+      return http.Response('{"playing":false,"song":{"id":"song"}}', 200);
+    });
+    final api = MusicApi(
+      sso: SsoClient(store: MemoryCookieStore()),
+      httpClient: client,
+    );
+    expect((await api.pause())?.bestSongId, 'song');
+    final stopped = await api.stop();
+    expect(stopped.stopped, isTrue);
+    expect(stopped.hasSong, isFalse);
+    expect(operations, ['pause', 'stop']);
+  });
+
+  for (final success in [true, false]) {
+    test('only music prepares once, then finishes on ACK success=$success', () async {
+      SharedPreferences.setMockInitialValues({});
+      final finished = Completer<bool>();
+      final calls = <String>[];
+      const incoming =
+          'event: HANDOFF\ndata: {"handoffId":"h","snapshot":{"mediaType":"music","itemId":"track"}}\n\n';
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/events')) {
+          return http.Response(
+            'event: PAUSE_HANDOFF\ndata: {"mediaType":"video","handoffId":"v"}\n\n'
+            '$incoming$incoming',
+            200,
+          );
+        }
+        calls.add(req.url.path.split('/').last);
+        return http.Response('{"ok":true}', success ? 200 : 404);
+      });
+      final devices = ContinuityService(
+        api: MusicApi(
+          sso: SsoClient(store: MemoryCookieStore()),
+          httpClient: client,
+        ),
+        onIncomingHandoff: (_, _) async {
+          calls.add('prepare');
+          return true;
+        },
+        onPauseHandoff: (_, _) async => calls.add('pause'),
+        onHandoffFinished: (ok) async => finished.complete(ok),
+      );
+      addTearDown(devices.dispose);
+      await http.runWithClient(() => devices.init(), () => client);
+      expect(
+        await finished.future.timeout(const Duration(seconds: 2)),
+        success,
+      );
+      expect(calls, ['prepare', 'ack']);
+    });
   }
 }

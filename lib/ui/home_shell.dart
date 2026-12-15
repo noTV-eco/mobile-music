@@ -80,17 +80,69 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
   int _searchGeneration = 0;
   Timer? _fallback;
 
+  int _stateVersion = 0;
+  bool _accountIdle = false;
+  double _lastWorkerSample = 0;
+  bool _workerMissing = false;
+
+  AppleState _currentState() => _state.copyWith(positionSec: _clock.compute());
+
+  void _accountPlayback(PlaybackSnapshot? song) {
+    if (!mounted || _localAudio) return;
+    _accountIdle = song == null;
+    if (song == null) {
+      if (_state.hasSong) _displayState(const AppleState(stopped: true));
+      return;
+    }
+    // The live worker carries queue, lyrics and more precise progress. Seed
+    // observers on join/reconnect without feeding their snapshots back.
+    if (_ws?.isLive == true && _state.hasSong &&
+        (_state.bestSongId == song.itemId || song.updatedAt < _lastWorkerSample)) {
+      return;
+    }
+    _displayState(AppleState(
+      songId: song.itemId,
+      title: song.title,
+      artist: song.subtitle,
+      artwork: song.artworkUrl,
+      durationSec: song.durationSec,
+      positionSec: song.livePositionSec(_continuity!.serverNowSec),
+      playing: !song.paused,
+    ));
+  }
+
   void _acceptState(AppleState st) {
-    if (!mounted) return;
+    if (!mounted || (_accountIdle && !_localAudio)) return;
+    if (st.stopped) {
+      _accountIdle = true;
+      if (_localAudio) {
+        // The worker has already stopped. Do not echo this back as a command.
+        setState(() => _localAudio = false);
+        unawaited(MusicNotifications.instance.audioHandler?.stopLocal());
+      }
+      _displayState(const AppleState(stopped: true));
+      return;
+    }
+    // Never infer Stop from a loading or empty frame, even after a timeout.
+    // Keep the last UI, but don't renew a stale snapshot through the grace period.
+    _workerMissing = !st.hasSong || st.transportPending;
+    if (_workerMissing) return;
+    _lastWorkerSample = _continuity?.serverNowSec ?? 0;
+    final changed = _state.bestSongId != st.bestSongId || _state.playing != st.playing;
+    _displayState(st);
+    if (_localAudio) {
+      MusicNotifications.instance.audioHandler?.syncState(st);
+      if (changed) unawaited(_continuity?.sendHeartbeat(st, localAudioActive: true));
+    }
+  }
+
+  void _displayState(AppleState st) {
+    _stateVersion++;
     final visibilityChanged = st.title.isEmpty != _state.title.isEmpty;
-    // Only the mini player / side panel listen to every live update; the
-    // shell itself rebuilds only when the player appears or disappears.
     _state = st;
     if (visibilityChanged) setState(() {});
     _liveState.value = st;
     _clock.update(st);
-    final handler = MusicNotifications.instance.audioHandler;
-    if (handler?.localAudioActive == true) handler?.syncState(st);
   }
 
   void _toast(String message) {
@@ -105,14 +157,15 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
     if (_busy) return;
     _busy = true;
     try {
+      final version = _stateVersion;
+      final songId = _state.bestSongId;
       final result = await action();
-      if (result is AppleState) {
-        _acceptState(result);
-      } else {
-        _acceptState(await widget.api.getAppleState());
+      final next = result is AppleState ? result : await widget.api.getAppleState();
+      if (version == _stateVersion || (next.stopped && songId == _state.bestSongId)) {
+        _acceptState(next);
       }
     } on UnauthorizedException {
-      await MusicNotifications.instance.audioHandler?.stop();
+      await MusicNotifications.instance.audioHandler?.stopLocal();
       if (mounted) widget.onSignedOut();
     } catch (e) {
       _toast(friendlyError(strings, e));
@@ -181,27 +234,39 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
   }
 
   Future<bool> _receiveHandoff(PlaybackSnapshot snapshot, String id) async {
-    if (snapshot.mediaType != 'music') return false;
-    try {
-      // Household music shares one worker. Preserve its queue when already on this song.
-      final current = await widget.api.getAppleState();
-      if (current.bestSongId != snapshot.itemId) {
-        await widget.api.playIds([snapshot.itemId]);
-        await widget.api.seek(snapshot.positionSec);
-      }
-      if (snapshot.paused) {
-        await widget.api.pause();
-      } else if (!(await widget.api.getAppleState()).playing) {
-        await widget.api.togglePlay();
-      }
-      await MusicNotifications.instance.ensureAudioHandler().startAudioStream(
-        () => widget.api.authHeaders,
-        playing: !snapshot.paused,
-      );
-      if (mounted) setState(() => _localAudio = true);
-      return true;
-    } catch (_) {
+    if (!mounted || _localAudio || snapshot.mediaType != 'music') return false;
+    final handler = MusicNotifications.instance.ensureAudioHandler();
+    final current = await widget.api.getAppleState();
+    if (!mounted || _localAudio || !current.hasSong || current.stopped ||
+        current.transportPending ||
+        (current.bestSongId != snapshot.itemId && current.songId != snapshot.itemId)) {
       return false;
+    }
+    // The shared worker may have advanced since the request. Never replay a
+    // song, replace the queue, seek, or change pause state to join its output.
+    _accountIdle = false;
+    _acceptState(current);
+    await handler.startAudioStream(
+      () => widget.api.authHeaders,
+      playing: current.playing,
+      prepareOnly: true,
+    );
+    return mounted && handler.localAudioActive;
+  }
+
+  Future<void> _finishHandoff(bool accepted) async {
+    final handler = MusicNotifications.instance.audioHandler;
+    if (handler == null) return;
+    await handler.finishHandoff(accepted && mounted);
+    if (mounted && accepted && handler.localAudioActive) _activateOutput(handler);
+  }
+
+  void _activateOutput(MusicAudioHandler handler) {
+    _accountIdle = false;
+    setState(() => _localAudio = true);
+    handler.syncState(_state);
+    if (!_workerMissing) {
+      unawaited(_continuity?.sendHeartbeat(_currentState(), localAudioActive: true));
     }
   }
 
@@ -216,21 +281,32 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
     if (widget.enableLiveSocket) {
       _fallback = Timer.periodic(const Duration(seconds: 5), (_) async {
         if (_ws?.isLive == true) return;
+        final version = _stateVersion;
         try {
-          _acceptState(await widget.api.getAppleState());
+          final current = await widget.api.getAppleState();
+          if (version == _stateVersion) _acceptState(current);
         } catch (_) {}
       });
       _continuity = ContinuityService(
         api: widget.api,
         onIncomingHandoff: _receiveHandoff,
+        onHandoffFinished: _finishHandoff,
+        onPlaybackChanged: _accountPlayback,
         onPauseHandoff: (_, keepWorker) async {
-          if (!keepWorker) await widget.api.pause();
-          await MusicNotifications.instance.audioHandler?.stopAudioStream();
-          if (mounted) setState(() => _localAudio = false);
+          final handler = MusicNotifications.instance.audioHandler;
+          if (!mounted || handler == null || !handler.localAudioActive) return;
+          final owned = _localAudio;
+          // Displacement has already moved the account. Do not send a stop.
+          if (owned) setState(() => _localAudio = false);
+          await handler.stopLocal();
+          if (owned && !keepWorker) await widget.api.pause();
         },
       );
-      _continuity!.init().then(
-        (_) => _continuity?.startHeartbeatLoop(() => _state, () => _localAudio),
+      _continuity!.init(userKey: widget.session.userKey).then(
+        (_) => _continuity?.startHeartbeatLoop(
+          () => _workerMissing ? const AppleState() : _currentState(),
+          () => _localAudio,
+        ),
       );
     }
     if (widget.enableLiveSocket) {
@@ -243,10 +319,17 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
       widget.api.onAudioDiscontinuity = handler.refreshAfterDiscontinuity;
       _localAudio = handler.localAudioActive;
       handler.onLocalAudioStopped = () {
-        if (mounted) setState(() => _localAudio = false);
+        if (!mounted || !_localAudio) return;
+        setState(() => _localAudio = false);
+        unawaited(_continuity?.sendHeartbeat(
+          _state,
+          localAudioActive: false,
+          stopped: true,
+        ));
       };
       handler.onPlayRequested = () => _run(() => widget.api.togglePlay());
       handler.onPauseRequested = () => _run(widget.api.pause);
+      handler.onStopRequested = _stopAccount;
       handler.onSkipNextRequested = () => _run(() => widget.api.skip(1));
       handler.onSkipPrevRequested = () => _run(() => widget.api.skip(-1));
       handler.onSeekRequested = (pos) =>
@@ -256,6 +339,7 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
 
   Future<void> _loadInitial() async {
     final generation = ++_loadGeneration;
+    final version = _stateVersion;
     setState(() => _loading = true);
     try {
       final results = await Future.wait<dynamic>([
@@ -264,7 +348,7 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
         widget.api.library(_libraryKind),
       ]);
       if (!mounted || generation != _loadGeneration) return;
-      _acceptState(results[0] as AppleState);
+      if (version == _stateVersion) _acceptState(results[0] as AppleState);
       final charts = results[1] as ChartsData;
       if (mounted) {
         setState(() {
@@ -297,20 +381,37 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
     )..start();
   }
 
-  /// [announce]: the user pressed the listen-here button; explain what the mode does (like the iOS app).
+  Future<void> _stopAccount() => _run(widget.api.stop);
+
   Future<void> _toggleAudioStream({bool announce = false}) async {
     final handler = MusicNotifications.instance.audioHandler;
-    if (handler == null) return;
+    final continuity = _continuity;
+    if (handler == null || continuity == null) return;
     if (_localAudio) {
-      await handler.stop();
-      if (mounted) setState(() => _localAudio = false);
+      await handler.stopLocal();
       if (announce) _toast(strings.tr('listen_here_off_toast'));
-    } else {
-      await handler.startAudioStream(() => widget.api.authHeaders, playing: _state.playing);
-      handler.syncState(_state);
-      if (mounted) setState(() => _localAudio = true);
-      if (announce) _toast(strings.tr('listen_here_on_toast'));
+      return;
     }
+    final granted = await continuity.claimLocalOutput(pullHere: announce);
+    if (!mounted) return;
+    if (granted && !_localAudio) {
+      try {
+        final version = _stateVersion;
+        final revision = continuity.outputRevision;
+        final current = await widget.api.getAppleState();
+        if (!mounted || revision != continuity.outputRevision) return;
+        _accountIdle = false;
+        if (version == _stateVersion || !_state.hasSong) _acceptState(current);
+        if (_accountIdle) return;
+        await handler.startAudioStream(() => widget.api.authHeaders, playing: _state.playing);
+        if (mounted && handler.localAudioActive) _activateOutput(handler);
+      } catch (_) {
+        await handler.stopAudioStream();
+        await continuity.sendHeartbeat(_state, localAudioActive: false);
+        rethrow;
+      }
+    }
+    if (announce && _localAudio) _toast(strings.tr('listen_here_on_toast'));
   }
 
   Future<void> _playItem(MusicTrack t) async {
@@ -346,7 +447,7 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
     } else {
       await widget.api.playIds([t.bestId]);
     }
-    if (!t.isCollection && !_localAudio) await _toggleAudioStream();
+    if ((!t.isCollection || t.isStation) && !_localAudio) await _toggleAudioStream();
   }
 
   void _openItem(MusicTrack t) {
@@ -489,7 +590,7 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
       confirmLabel: strings.tr('sign_out'),
     );
     if (!ok) return;
-    await MusicNotifications.instance.audioHandler?.stop();
+    await MusicNotifications.instance.audioHandler?.stopLocal();
     await widget.sso.logout();
     widget.onSignedOut();
   }
@@ -500,7 +601,7 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
     strings: strings,
     currentState: _state,
     onHandOff: (target) async {
-      await _continuity!.handoffToDevice(target, _state);
+      await _continuity!.handoffToDevice(target, _currentState());
     },
     onTakeOver: (remote) async {
       final playing = await _continuity!.takeOverFrom(remote);
@@ -536,6 +637,8 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
           liveState: _liveState,
           strings: strings,
           localAudio: _localAudio,
+          onHandoff: _continuity == null ? null : _showHandoff,
+          onStop: _stopAccount,
           onToggleAudioStream: () => _run(() => _toggleAudioStream(announce: true)),
         ),
       ),
@@ -586,6 +689,7 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
     handler?.onLocalAudioStopped = null;
     handler?.onPlayRequested = null;
     handler?.onPauseRequested = null;
+    handler?.onStopRequested = null;
     handler?.onSkipNextRequested = null;
     handler?.onSkipPrevRequested = null;
     handler?.onSeekRequested = null;
@@ -683,6 +787,8 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
                   liveState: _liveState,
                   strings: strings,
                   localAudio: _localAudio,
+                  onHandoff: _continuity == null ? null : _showHandoff,
+                  onStop: _stopAccount,
                   onToggleAudioStream: () => _run(() => _toggleAudioStream(announce: true)),
                   embedded: true,
                 ),

@@ -15,6 +15,8 @@ class ContinuityService {
     required this.onIncomingHandoff,
     required this.onPauseHandoff,
     this.onSessionsChanged,
+    this.onHandoffFinished,
+    this.onPlaybackChanged,
     this.enableSse = true,
   });
 
@@ -24,6 +26,8 @@ class ContinuityService {
   final Future<void> Function(String targetDeviceName, bool keepWorker)
   onPauseHandoff;
   final void Function()? onSessionsChanged;
+  final Future<void> Function(bool accepted)? onHandoffFinished;
+  final void Function(PlaybackSnapshot? song)? onPlaybackChanged;
   final bool enableSse;
 
   static const _prefKey = 'noemt_continuity_device_id';
@@ -36,22 +40,31 @@ class ContinuityService {
   SseSubscription? _sse;
   final Set<String> _handledIds = {};
   bool _disposed = false;
+  bool _receiving = false;
+  bool _polling = false;
+  int _revision = 0;
+  bool Function()? _localAudio;
+  AppleState Function()? _state;
 
   String get deviceId => _deviceId;
+  int get outputRevision => _revision;
   String get deviceName => _deviceName;
   double get serverNowSec =>
       DateTime.now().millisecondsSinceEpoch / 1000.0 + _serverOffsetSec;
 
-  Future<void> init({bool isTablet = false}) async {
+  Future<void> init({bool isTablet = false, String? userKey}) async {
+    final key = userKey == null || userKey.isEmpty
+        ? _prefKey
+        : '${_prefKey}_$userKey';
     _deviceName = _detectDeviceName(isTablet);
     try {
       final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getString(_prefKey) ?? '';
+      final saved = prefs.getString(key) ?? '';
       if (_deviceRe.hasMatch(saved)) {
         _deviceId = saved;
       } else {
         _deviceId = _generateDeviceId();
-        await prefs.setString(_prefKey, _deviceId);
+        await prefs.setString(key, _deviceId);
       }
     } catch (_) {
       _deviceId = _generateDeviceId();
@@ -93,7 +106,7 @@ class ContinuityService {
   }
 
   bool _once(String id) {
-    if (id.isEmpty) return true;
+    if (id.isEmpty) return false;
     if (_handledIds.contains(id)) return false;
     _handledIds.add(id);
     if (_handledIds.length > 64) {
@@ -110,29 +123,51 @@ class ContinuityService {
       if (ev.event == 'HANDOFF') {
         final handoffId = (data['handoffId'] ?? '').toString();
         final snapMap = data['snapshot'];
-        if (!_once(handoffId) || snapMap is! Map<String, dynamic>) return;
+        if (_receiving ||
+            snapMap is! Map<String, dynamic> ||
+            snapMap['mediaType'] != 'music' ||
+            !_once(handoffId)) {
+          return;
+        }
         final snap = PlaybackSnapshot.fromJson(snapMap);
-        final ok = await onIncomingHandoff(snap, handoffId);
-        if (ok && handoffId.isNotEmpty && _deviceId.isNotEmpty) {
+        _receiving = true;
+        _revision++;
+        var accepted = false;
+        try {
+          if (!await onIncomingHandoff(snap, handoffId) || _disposed) return;
           await api.continuityAck(handoffId: handoffId, deviceId: _deviceId);
+          accepted = true;
+        } finally {
+          _receiving = false;
+          _revision++;
+          await onHandoffFinished?.call(accepted && !_disposed);
         }
       } else if (ev.event == 'PAUSE_HANDOFF') {
+        if (data['mediaType'] != null && data['mediaType'] != 'music') return;
         final handoffId = (data['handoffId'] ?? '').toString();
-        if (!_once('pause:$handoffId')) return;
+        if (handoffId.isEmpty || !_once('pause:$handoffId')) return;
+        _revision++;
         final targetName = (data['targetDeviceName'] ?? '').toString();
-        final keepWorker = data['keepWorker'] == true;
-        await onPauseHandoff(targetName, keepWorker);
+        await onPauseHandoff(targetName, data['keepWorker'] == true);
       } else if (ev.event == 'QUEUE_UPDATED') {
         onSessionsChanged?.call();
       }
     } catch (_) {}
   }
 
+  void _syncClock(double? serverTime) {
+    if (serverTime != null && serverTime > 0) {
+      _serverOffsetSec =
+          serverTime - DateTime.now().millisecondsSinceEpoch / 1000.0;
+    }
+  }
+
   Future<void> sendHeartbeat(
     AppleState state, {
     required bool localAudioActive,
+    bool stopped = false,
   }) async {
-    if (_disposed || _deviceId.isEmpty) return;
+    if (_disposed || _deviceId.isEmpty || _receiving) return;
     final snap = localAudioActive
         ? PlaybackSnapshot.fromAppleState(
             state,
@@ -140,16 +175,23 @@ class ContinuityService {
             sourceDeviceName: _deviceName,
           )
         : null;
+    // Loading, a partial live message or an invalid ID is never a release.
+    if (localAudioActive && snap == null) return;
+    if (!localAudioActive) _revision++;
     try {
-      final serverTime = await api.continuityHeartbeat(
+      final rev = _revision;
+      final reply = await api.continuityHeartbeat(
         deviceId: _deviceId,
         deviceName: _deviceName,
-        kind: 'phone',
         snapshot: snap,
+        stopped: stopped && !localAudioActive,
       );
-      if (serverTime != null) {
-        _serverOffsetSec =
-            serverTime - DateTime.now().millisecondsSinceEpoch / 1000.0;
+      _syncClock(reply.serverTime);
+      if (!_disposed &&
+          rev == _revision &&
+          localAudioActive &&
+          reply.displaced) {
+        await onPauseHandoff('', true);
       }
     } catch (_) {}
   }
@@ -158,61 +200,130 @@ class ContinuityService {
     AppleState Function() stateProvider,
     bool Function() localAudioProvider,
   ) {
+    if (_disposed) return;
+    _state = stateProvider;
+    _localAudio = localAudioProvider;
     _heartbeatTimer?.cancel();
-    _heartbeatTimer = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (_disposed) return;
+    _heartbeatTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_disposed || _receiving) return;
       if (localAudioProvider()) {
-        sendHeartbeat(stateProvider(), localAudioActive: true);
+        unawaited(sendHeartbeat(stateProvider(), localAudioActive: true));
       }
+      unawaited(_poll());
     });
+    unawaited(_poll());
+  }
+
+  Future<MusicSessions> _sessions() async {
+    final res = await api.continuitySessions(deviceId: _deviceId);
+    _syncClock(res.serverTime);
+    return res;
+  }
+
+  Future<void> _poll() async {
+    if (_polling || _receiving || _disposed) return;
+    _polling = true;
+    final rev = _revision;
+    try {
+      final res = await _sessions();
+      if (_disposed || rev != _revision || _receiving) return;
+      // Recover even when the source missed its PAUSE_HANDOFF event.
+      final owner = res.outputId.isNotEmpty
+          ? res.outputId
+          : res.music?.sourceDeviceId ?? '';
+      final cleared = res.hasPlayback && res.music == null && owner.isEmpty;
+      if (_localAudio?.call() == true &&
+          (cleared || (owner.isNotEmpty && owner != _deviceId))) {
+        await onPauseHandoff(res.music?.sourceDeviceName ?? '', true);
+      }
+      if (!_disposed &&
+          res.hasPlayback &&
+          _localAudio?.call() != true &&
+          (res.music != null || res.outputId.isEmpty)) {
+        onPlaybackChanged?.call(res.music);
+      }
+    } catch (_) {
+      // Keep the last confirmed state while disconnected.
+    } finally {
+      _polling = false;
+    }
   }
 
   Future<List<ContinuitySession>> fetchOtherSessions() async {
-    final res = await api.continuitySessions(deviceId: _deviceId);
-    if (res.serverTime != null) {
-      _serverOffsetSec =
-          res.serverTime! - DateTime.now().millisecondsSinceEpoch / 1000.0;
-    }
+    final res = await _sessions();
     return res.sessions
         .where((s) => !s.isSelf && s.deviceId != _deviceId)
         .toList();
+  }
+
+  PlaybackSnapshot? _source(MusicSessions res, AppleState fallback) {
+    final song = res.music;
+    final now = serverNowSec;
+    if (song != null) {
+      return song.copyWith(
+        positionSec: song.livePositionSec(now),
+        updatedAt: now,
+      );
+    }
+    if (res.hasPlayback && _localAudio?.call() != true) return null;
+    return PlaybackSnapshot.fromAppleState(
+      fallback,
+      sourceDeviceId: res.outputId.isEmpty ? _deviceId : res.outputId,
+      sourceDeviceName: _deviceName,
+    );
+  }
+
+  /// A normal play command changes the shared worker. Only the server can
+  /// authorize a second step that starts output on this phone.
+  Future<bool> claimLocalOutput({bool pullHere = false}) async {
+    if (_disposed || _receiving || _deviceId.isEmpty) return false;
+    final revision = ++_revision;
+    final res = await _sessions();
+    if (_disposed || revision != _revision) return false;
+    final song = _source(res, _state?.call() ?? const AppleState());
+    final source = song?.sourceDeviceId ?? res.outputId;
+    if (source.isNotEmpty && source != _deviceId) {
+      if (!pullHere || song == null) return false;
+      // This device receives HANDOFF over SSE. Only that path opens audio.
+      await api.handoffTo(_deviceId, song);
+      return false;
+    }
+    final granted = await api.claimOutput(_deviceId);
+    if (_disposed || revision != _revision || !granted) return false;
+    _revision++;
+    return true;
   }
 
   Future<Map<String, dynamic>> handoffToDevice(
     ContinuitySession target,
     AppleState state,
   ) async {
-    final snap = PlaybackSnapshot.fromAppleState(
-      state,
-      sourceDeviceId: _deviceId,
-      sourceDeviceName: _deviceName,
-    );
-    if (snap == null) {
-      throw const ApiException(400, 'Nothing playing');
+    final res = await _sessions();
+    final snap = _source(res, state);
+    if (_disposed || snap == null || snap.sourceDeviceId == target.deviceId) {
+      throw const ApiException(409, 'No transferable song');
     }
-    // The response confirms the target. Only PAUSE_HANDOFF carries the
-    // source's keepWorker flag and may consume the pause event, even if late.
+    // Only PAUSE_HANDOFF carries the source's keepWorker flag, even if late.
     return api.handoffTo(target.deviceId, snap);
   }
 
   Future<PlaybackSnapshot?> takeOverFrom(ContinuitySession remote) async {
-    final snap = remote.snapshot;
-    if (snap == null || _deviceId.isEmpty) return null;
+    if (_disposed || _deviceId.isEmpty) return null;
+    final res = await _sessions();
+    final snap = res.hasPlayback ? res.music : remote.snapshot;
+    if (_disposed || snap == null || snap.mediaType != 'music') return null;
+    final source = snap.sourceDeviceId.isEmpty
+        ? remote.deviceId
+        : snap.sourceDeviceId;
+    if (source == _deviceId) return null;
+    final now = serverNowSec;
     final adjusted = snap.copyWith(
-      positionSec: snap.livePositionSec(serverNowSec),
-      sourceDeviceId: remote.deviceId,
-      sourceDeviceName: remote.deviceName,
-      updatedAt: DateTime.now().millisecondsSinceEpoch / 1000.0,
+      positionSec: snap.livePositionSec(now),
+      sourceDeviceId: source,
+      updatedAt: now,
     );
-    final res = await api.handoffTo(_deviceId, adjusted);
-    final handoffId = (res['handoffId'] ?? '').toString();
-    if (handoffId.isNotEmpty) {
-      _once(handoffId);
-    }
-    final outSnap = res['snapshot'];
-    return outSnap is Map<String, dynamic>
-        ? PlaybackSnapshot.fromJson(outSnap)
-        : adjusted;
+    await api.handoffTo(_deviceId, adjusted);
+    return adjusted;
   }
 
   void dispose() {

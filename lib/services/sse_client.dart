@@ -28,6 +28,7 @@ class SseSubscription {
   final http.Client _client;
   final bool _ownsClient;
 
+  String _lastEventId = '';
   bool _disposed = false;
   int _attempts = 0;
   Timer? _reconnectTimer;
@@ -48,6 +49,7 @@ class SseSubscription {
       final req = http.Request('GET', uriProvider())
         ..headers.addAll({
           ...headersProvider(),
+          if (_lastEventId.isNotEmpty) 'Last-Event-ID': _lastEventId,
           'Accept': 'text/event-stream',
           'Cache-Control': 'no-cache',
         });
@@ -70,6 +72,7 @@ class SseSubscription {
       _attempts = 0;
 
       String currentEvent = 'message';
+      String eventId = '';
       final dataLines = <String>[];
 
       void dispatch() {
@@ -81,12 +84,15 @@ class SseSubscription {
         final ev = currentEvent;
         currentEvent = 'message';
         dataLines.clear();
+        if (eventId.isNotEmpty) _lastEventId = eventId;
+        eventId = '';
         if (!_disposed) {
           onEvent(SseEvent(event: ev, data: data));
         }
       }
 
       _lineSub = resp.stream
+          .timeout(const Duration(seconds: 50))
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .listen(
@@ -95,6 +101,8 @@ class SseSubscription {
                 dispatch();
               } else if (line.startsWith(':')) {
                 // Keepalive comment
+              } else if (line.startsWith('id:')) {
+                eventId = line.substring(3).trim();
               } else if (line.startsWith('event:')) {
                 currentEvent = line.substring(6).trim();
               } else if (line.startsWith('data:')) {

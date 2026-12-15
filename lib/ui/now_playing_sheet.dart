@@ -51,6 +51,8 @@ class NowPlayingView extends StatefulWidget {
     required this.state,
     required this.localAudio,
     required this.onToggleAudioStream,
+    this.onHandoff,
+    this.onStop,
     this.embedded = false,
   });
 
@@ -60,6 +62,8 @@ class NowPlayingView extends StatefulWidget {
   final AppleState state;
   final bool localAudio;
   final VoidCallback onToggleAudioStream;
+  final VoidCallback? onHandoff;
+  final Future<void> Function()? onStop;
 
   /// True when shown as a side panel (tablet) instead of a pushed route.
   final bool embedded;
@@ -91,6 +95,13 @@ class _NowPlayingViewState extends State<NowPlayingView> {
     final next = widget.liveState!.value;
     _clock.update(next);
     setState(() => _state = next);
+    if (next.stopped && !widget.embedded) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _state.stopped && ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.of(context).maybePop();
+        }
+      });
+    }
     if (next.bestSongId != _lastSongId) {
       _lastSongId = next.bestSongId;
       _loadLyrics();
@@ -151,6 +162,10 @@ class _NowPlayingViewState extends State<NowPlayingView> {
     final generation = ++_lyricsGeneration;
     try {
       final song = _lastSongId;
+      if (song.isEmpty) {
+        setState(() => _lyrics = []);
+        return;
+      }
       setState(() {
         _loadingLyrics = true;
         _lyrics = [];
@@ -458,7 +473,25 @@ class _NowPlayingViewState extends State<NowPlayingView> {
       const SizedBox(height: Space.xs),
       _transport(theme),
       const SizedBox(height: Space.lg),
-      _audioButton(),
+      Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          _audioButton(),
+          if (widget.onStop != null)
+            IconButton(
+              tooltip: tr('stop_account'),
+              onPressed: () => _run(widget.onStop!),
+              icon: const Icon(Icons.stop_rounded),
+            ),
+          if (widget.onHandoff != null)
+            IconButton(
+              tooltip: tr('device_handoff'),
+              onPressed: widget.onHandoff,
+              icon: const Icon(Icons.devices_rounded),
+            ),
+        ],
+      ),
     ];
     // Landscape phone: artwork left, controls right, so nothing scrolls away.
     final landscape =

@@ -82,6 +82,7 @@ class MusicAudioHandler extends BaseAudioHandler {
   Timer? _reconnectTimer;
 
   bool _wantStream = false;
+  bool _preparingHandoff = false;
   bool _serverPlaying = false;
   int _streamSeq = 0;
   bool _paused = false;
@@ -119,6 +120,7 @@ class MusicAudioHandler extends BaseAudioHandler {
 
   Future<void> Function()? onPlayRequested;
   Future<void> Function()? onPauseRequested;
+  Future<void> Function()? onStopRequested;
   Future<void> Function()? onSkipNextRequested;
   Future<void> Function()? onSkipPrevRequested;
   Future<void> Function(Duration pos)? onSeekRequested;
@@ -156,9 +158,11 @@ class MusicAudioHandler extends BaseAudioHandler {
     Map<String, String> Function() headersProvider, {
     bool fresh = true,
     bool playing = true,
+    bool prepareOnly = false,
   }) async {
     _headersProvider = headersProvider;
     if (_local) await stopOwnTrack();
+    _preparingHandoff = prepareOnly;
     _wantStream = true;
     _paused = !playing;
     _serverPlaying = playing;
@@ -204,6 +208,7 @@ class MusicAudioHandler extends BaseAudioHandler {
         preload: true,
       );
       if (!_wantStream || seq != _streamSeq) return;
+      if (_preparingHandoff) return;
       unawaited(_player.play().catchError((Object error) {
         if (_wantStream && seq == _streamSeq) _scheduleReconnect(error.toString());
       }));
@@ -211,6 +216,23 @@ class MusicAudioHandler extends BaseAudioHandler {
       if (!_wantStream || seq != _streamSeq) return;
       _scheduleReconnect(e.toString());
       rethrow;
+    }
+  }
+
+  /// Preload the live source while the old output is still playing. The ACK
+  /// determines whether to start the prepared player or discard it.
+  Future<void> finishHandoff(bool accepted) async {
+    if (!_preparingHandoff) return;
+    if (!accepted) {
+      await stopAudioStream();
+      return;
+    }
+    _preparingHandoff = false;
+    if (_wantStream && !_paused) {
+      final seq = _streamSeq;
+      unawaited(_player.play().catchError((Object error) {
+        if (_wantStream && seq == _streamSeq) _scheduleReconnect(error.toString());
+      }));
     }
   }
 
@@ -245,7 +267,7 @@ class MusicAudioHandler extends BaseAudioHandler {
       _latencyTimer = null;
       return;
     }
-    if (_paused || _reconnectTimer?.isActive == true) return;
+    if (_paused || _preparingHandoff || _reconnectTimer?.isActive == true) return;
     final state = _player.processingState;
     final action = _policy.sample(
       _clock.elapsedMilliseconds,
@@ -280,7 +302,7 @@ class MusicAudioHandler extends BaseAudioHandler {
   }
 
   void _scheduleReconnect(String? reason) {
-    if (!_wantStream || _paused || _reconnectTimer?.isActive == true) return;
+    if (!_wantStream || _paused || _preparingHandoff || _reconnectTimer?.isActive == true) return;
     _reconnectAttempts++;
     final delayMs = (1200 << (_reconnectAttempts - 1).clamp(0, 4)).clamp(
       1200,
@@ -302,7 +324,7 @@ class MusicAudioHandler extends BaseAudioHandler {
   }
 
   Future<void> refreshAfterDiscontinuity() async {
-    if (!_wantStream || _paused) return;
+    if (!_wantStream || _paused || _preparingHandoff) return;
     _reconnectTimer?.cancel();
     // Never resume an old HTTP byte range after seek/skip/play.
     await _openFreshStream().catchError((_) {});
@@ -323,7 +345,10 @@ class MusicAudioHandler extends BaseAudioHandler {
 
   Future<void> stopAudioStream() async {
     final wasOutput = _holdsOutput;
+    final wasStreaming = _wantStream && !_preparingHandoff;
+    _preparingHandoff = false;
     _wantStream = false;
+    if (wasStreaming) onLocalAudioStopped?.call();
     _probeClient?.close();
     _streamSeq++;
     _probeGen++;
@@ -416,6 +441,7 @@ class MusicAudioHandler extends BaseAudioHandler {
   }
 
   void syncState(AppleState st) {
+    if (_preparingHandoff) return;
     final resumed = !_serverPlaying && st.playing;
     final paused = _serverPlaying && !st.playing;
     _serverPlaying = st.playing;
@@ -472,15 +498,19 @@ class MusicAudioHandler extends BaseAudioHandler {
 
   @override
   Future<void> play() async {
+    if (_preparingHandoff) return;
     if (_local) {
       unawaited(_player.play());
       _emitLocalState(playing: true);
       return;
     }
+    final seq = _streamSeq;
     if (!_serverPlaying) {
       await onPlayRequested?.call();
     }
-    if (_wantStream && !_player.playing) {
+    // syncState may have opened a fresh connection while the transport
+    // request was in flight. Do not discard its newly buffered audio.
+    if (_wantStream && _serverPlaying && seq == _streamSeq && !_player.playing) {
       _paused = false;
       await _openFreshStream(fresh: true).catchError((_) {});
     }
@@ -488,6 +518,7 @@ class MusicAudioHandler extends BaseAudioHandler {
 
   @override
   Future<void> pause() async {
+    if (_preparingHandoff) return;
     if (_local) {
       await _player.pause();
       _emitLocalState(playing: false);
@@ -526,6 +557,16 @@ class MusicAudioHandler extends BaseAudioHandler {
 
   @override
   Future<void> stop() async {
+    final request = onStopRequested;
+    if (_wantStream && !_preparingHandoff && request != null) {
+      await request();
+      return;
+    }
+    await stopLocal();
+  }
+
+  /// Output changes and app lifecycle callbacks never stop the shared worker.
+  Future<void> stopLocal() async {
     if (_local) {
       await stopOwnTrack();
       return;
@@ -533,7 +574,6 @@ class MusicAudioHandler extends BaseAudioHandler {
     final wasOutput = _wantStream || _holdsOutput;
     await stopAudioStream();
     if (!wasOutput) return; // another device plays: nothing of ours to stop
-    onLocalAudioStopped?.call();
     playbackState.add(
       playbackState.value.copyWith(
         playing: false,
@@ -543,28 +583,12 @@ class MusicAudioHandler extends BaseAudioHandler {
     );
   }
 
-  /// The app was swiped away (Android): this phone's audio dies with the process, but the shared server player
-  /// would keep running. Pause it only when this phone was the one playing (like the iOS app), bounded to ~2 s.
+  /// Release only this device. The account may have moved to another output
+  /// while the app was in the background.
   @override
-  Future<void> onTaskRemoved() async {
-    await stopOnAppClose();
-  }
+  Future<void> onTaskRemoved() => stopOnAppClose();
 
-  /// Best-effort "stop music on app close", only when this phone was the output.
-  Future<void> stopOnAppClose() async {
-    if (_local) {
-      await stopOwnTrack();
-      return;
-    }
-    if (!_wantStream) return;
-    final serverPlaying = _serverPlaying;
-    await stopAudioStream();
-    if (serverPlaying) {
-      try {
-        await onPauseRequested?.call().timeout(const Duration(seconds: 2));
-      } catch (_) {}
-    }
-  }
+  Future<void> stopOnAppClose() => stopLocal();
 
   Future<void> dispose() async {
     _latencyTimer?.cancel();
