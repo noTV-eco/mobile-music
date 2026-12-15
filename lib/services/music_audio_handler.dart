@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 
 import '../models/music_models.dart';
+import 'live_audio_policy.dart';
 
 enum AudioStreamStatus { idle, connecting, playing, reconnecting, error }
 
@@ -40,7 +41,7 @@ class AudioStreamState {
 }
 
 /// Stream latency model, same formula and constants as the TV app and the iOS app: the server streams
-/// 256 kb/s CBR (32000 B/s) in 8192-byte chunks and first sends `burst` chunks of recent audio, so what is
+/// in real time. Each requested block represents 256 ms at either bit rate. What is
 /// audible lags the server player by pipeline + time since the response + burst - audio already played.
 abstract final class StreamLatency {
   static const int burstChunks = 14;
@@ -83,6 +84,10 @@ class MusicAudioHandler extends BaseAudioHandler {
   bool _wantStream = false;
   bool _serverPlaying = false;
   int _streamSeq = 0;
+  bool _paused = false;
+  final _clock = Stopwatch()..start();
+  final _policy = LiveAudioPolicy();
+  http.Client? _probeClient;
   int _reconnectAttempts = 0;
   Map<String, String> Function()? _headersProvider;
 
@@ -130,8 +135,9 @@ class MusicAudioHandler extends BaseAudioHandler {
       }
       return;
     }
-    if (!_wantStream) return;
+    if (!_wantStream || _paused) return;
     if (ps.processingState == ProcessingState.ready && ps.playing) {
+      _reconnectTimer?.cancel();
       _reconnectAttempts = 0;
       if (streamState.value.status != AudioStreamStatus.playing) {
         streamState.value = streamState.value.copyWith(
@@ -149,26 +155,41 @@ class MusicAudioHandler extends BaseAudioHandler {
   Future<void> startAudioStream(
     Map<String, String> Function() headersProvider, {
     bool fresh = true,
+    bool playing = true,
   }) async {
     _headersProvider = headersProvider;
     if (_local) await stopOwnTrack();
     _wantStream = true;
+    _paused = !playing;
+    _serverPlaying = playing;
     _reconnectAttempts = 0;
     _reconnectTimer?.cancel();
     streamState.value = const AudioStreamState(
       active: true,
       status: AudioStreamStatus.connecting,
     );
-    await _openFreshStream(fresh: fresh);
+    if (playing) {
+      await _openFreshStream(fresh: fresh);
+    } else {
+      await _pauseStream();
+    }
   }
 
   Future<void> _openFreshStream({bool fresh = true}) async {
-    if (!_wantStream) return;
+    if (!_wantStream || _paused) return;
     final headers = _headersProvider?.call() ?? const <String, String>{};
     final seq = ++_streamSeq;
+    _reconnectTimer?.cancel();
+    _latencyTimer?.cancel();
+    _latencyTimer = null;
+    if (streamState.value.status == AudioStreamStatus.idle) {
+      streamState.value = streamState.value.copyWith(status: AudioStreamStatus.connecting);
+    }
+    final saver = _policy.open(_clock.elapsedMilliseconds);
     final uri = Uri.parse('$kMediaOrigin/app/api/audio').replace(
       queryParameters: {
-        'burst': '14',
+        'burst': '${StreamLatency.burstChunks}',
+        if (saver) 'quality': 'saver',
         'fresh': fresh ? '1' : '0',
         't': '${DateTime.now().millisecondsSinceEpoch}_$seq',
       },
@@ -183,12 +204,9 @@ class MusicAudioHandler extends BaseAudioHandler {
         preload: true,
       );
       if (!_wantStream || seq != _streamSeq) return;
-      unawaited(_player.play());
-      streamState.value = streamState.value.copyWith(
-        active: true,
-        status: AudioStreamStatus.playing,
-        clearError: true,
-      );
+      unawaited(_player.play().catchError((Object error) {
+        if (_wantStream && seq == _streamSeq) _scheduleReconnect(error.toString());
+      }));
     } catch (e) {
       if (!_wantStream || seq != _streamSeq) return;
       _scheduleReconnect(e.toString());
@@ -196,23 +214,23 @@ class MusicAudioHandler extends BaseAudioHandler {
     }
   }
 
-  /// Reads only the response headers of a fresh subscription to the same stream (the server's burst length and
-  /// when it answered), then drops the connection. The player does not expose either.
+  /// The player doesn't expose the headers. Request the timing without starting another stream.
   void _startProbe(Uri uri, Map<String, String> headers) {
     final gen = ++_probeGen;
     _responseAt = null;
     _burstSec = null;
     _latencyTimer ??= Timer.periodic(const Duration(milliseconds: 250), (_) => _sampleLatency());
-    final client = http.Client();
-    final req = http.Request('GET', uri)
+    _probeClient?.close();
+    final client = _probeClient = http.Client();
+    final req = http.Request('GET', LiveAudioPolicy.probeUrl(uri))
       ..headers.addAll(headers);
     client
         .send(req)
         .timeout(const Duration(seconds: 10))
         .then((resp) {
-          if (gen == _probeGen) {
+          if (gen == _probeGen && resp.statusCode >= 200 && resp.statusCode < 300) {
             _responseAt = DateTime.now();
-            _burstSec = double.tryParse(resp.headers['x-audio-burst-sec'] ?? '');
+            _burstSec = LiveAudioPolicy.preRoll(resp.headers);
           }
           client.close(); // cancel the body
         })
@@ -225,6 +243,23 @@ class MusicAudioHandler extends BaseAudioHandler {
     if (!_wantStream) {
       _latencyTimer?.cancel();
       _latencyTimer = null;
+      return;
+    }
+    if (_paused || _reconnectTimer?.isActive == true) return;
+    final state = _player.processingState;
+    final action = _policy.sample(
+      _clock.elapsedMilliseconds,
+      waiting: state == ProcessingState.loading ||
+          (state == ProcessingState.buffering && _player.playing),
+      playing: _player.playing && state == ProcessingState.ready,
+    );
+    if (action == LiveAudioAction.reduce) {
+      streamState.value = streamState.value.copyWith(status: AudioStreamStatus.reconnecting);
+      unawaited(refreshAfterDiscontinuity());
+      return;
+    }
+    if (action == LiveAudioAction.reconnect) {
+      _scheduleReconnect(null);
       return;
     }
     final at = _responseAt;
@@ -244,8 +279,8 @@ class MusicAudioHandler extends BaseAudioHandler {
     }
   }
 
-  void _scheduleReconnect(String reason) {
-    if (!_wantStream) return;
+  void _scheduleReconnect(String? reason) {
+    if (!_wantStream || _paused || _reconnectTimer?.isActive == true) return;
     _reconnectAttempts++;
     final delayMs = (1200 << (_reconnectAttempts - 1).clamp(0, 4)).clamp(
       1200,
@@ -267,15 +302,29 @@ class MusicAudioHandler extends BaseAudioHandler {
   }
 
   Future<void> refreshAfterDiscontinuity() async {
-    if (!_wantStream) return;
+    if (!_wantStream || _paused) return;
     _reconnectTimer?.cancel();
     // Never resume an old HTTP byte range after seek/skip/play.
     await _openFreshStream().catchError((_) {});
   }
 
+  Future<void> _pauseStream() async {
+    _paused = true;
+    streamState.value = streamState.value.copyWith(status: AudioStreamStatus.idle, clearError: true);
+    _streamSeq++;
+    _probeGen++;
+    _probeClient?.close();
+    _reconnectTimer?.cancel();
+    _latencyTimer?.cancel();
+    _latencyTimer = null;
+    // Keep ownership of local output, but not a live download or an old buffer.
+    if (_holdsOutput) await _player.stop().catchError((_) {});
+  }
+
   Future<void> stopAudioStream() async {
-    final wasOutput = _wantStream || _holdsOutput;
+    final wasOutput = _holdsOutput;
     _wantStream = false;
+    _probeClient?.close();
     _streamSeq++;
     _probeGen++;
     _reconnectTimer?.cancel();
@@ -372,10 +421,11 @@ class MusicAudioHandler extends BaseAudioHandler {
     _serverPlaying = st.playing;
     // An own track owns the notification while it plays.
     if (_local) return;
-    if (_wantStream && resumed && !_player.playing) {
+    if (_wantStream && resumed && (_paused || !_player.playing)) {
+      _paused = false;
       unawaited(_openFreshStream().catchError((_) {}));
     } else if (_wantStream && paused) {
-      unawaited(_player.pause().catchError((_) {}));
+      unawaited(_pauseStream());
     }
     final art = st.sizedArtwork(512);
     mediaItem.add(
@@ -431,6 +481,7 @@ class MusicAudioHandler extends BaseAudioHandler {
       await onPlayRequested?.call();
     }
     if (_wantStream && !_player.playing) {
+      _paused = false;
       await _openFreshStream(fresh: true).catchError((_) {});
     }
   }
@@ -445,11 +496,7 @@ class MusicAudioHandler extends BaseAudioHandler {
     if (_serverPlaying) {
       await onPauseRequested?.call();
     }
-    if (_player.playing) {
-      try {
-        await _player.pause();
-      } catch (_) {}
-    }
+    if (_wantStream && !_paused) await _pauseStream();
   }
 
   @override
@@ -522,6 +569,8 @@ class MusicAudioHandler extends BaseAudioHandler {
   Future<void> dispose() async {
     _latencyTimer?.cancel();
     _wantStream = false;
+    _probeClient?.close();
+    _probeGen++;
     _streamSeq++;
     _reconnectTimer?.cancel();
     await _playerStateSub?.cancel();

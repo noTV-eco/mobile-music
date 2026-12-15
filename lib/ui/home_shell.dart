@@ -196,6 +196,7 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
       }
       await MusicNotifications.instance.ensureAudioHandler().startAudioStream(
         () => widget.api.authHeaders,
+        playing: !snapshot.paused,
       );
       if (mounted) setState(() => _localAudio = true);
       return true;
@@ -305,7 +306,7 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
       if (mounted) setState(() => _localAudio = false);
       if (announce) _toast(strings.tr('listen_here_off_toast'));
     } else {
-      await handler.startAudioStream(() => widget.api.authHeaders);
+      await handler.startAudioStream(() => widget.api.authHeaders, playing: _state.playing);
       handler.syncState(_state);
       if (mounted) setState(() => _localAudio = true);
       if (announce) _toast(strings.tr('listen_here_on_toast'));
