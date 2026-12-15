@@ -50,9 +50,36 @@ class _ContinuitySheetBody extends StatefulWidget {
 
 class _ContinuitySheetBodyState extends State<_ContinuitySheetBody> {
   List<ContinuitySession> _sessions = const [];
-  bool _loading = true;
+  bool _loading = false;
   bool _busy = false;
   String? _error;
+  String? _failedDevice;
+  String? _transferError;
+
+  Future<void> _transfer(
+    ContinuitySession device,
+    Future<void> Function(ContinuitySession) action,
+  ) async {
+    if (_busy || _loading) return;
+    setState(() {
+      _busy = true;
+      _failedDevice = null;
+    });
+    try {
+      await action(device);
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.of(context).pop();
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _failedDevice = device.deviceId;
+        _transferError = friendlyError(widget.strings, error);
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   void initState() {
@@ -61,7 +88,9 @@ class _ContinuitySheetBodyState extends State<_ContinuitySheetBody> {
   }
 
   Future<void> _load() async {
+    if (_busy || _loading) return;
     setState(() {
+      _failedDevice = null;
       _loading = true;
       _error = null;
     });
@@ -89,11 +118,11 @@ class _ContinuitySheetBodyState extends State<_ContinuitySheetBody> {
   @override
   Widget build(BuildContext context) {
     final s = widget.strings;
-    final canHandOff = widget.currentState.hasSong;
+    final canHandOff = widget.currentState.bestSongId.isNotEmpty;
 
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -116,17 +145,18 @@ class _ContinuitySheetBodyState extends State<_ContinuitySheetBody> {
                 ),
               ],
             ),
-            if (_error != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ],
             const SizedBox(height: 8),
             if (_loading)
               const ExcludeSemantics(
                 child: SkeletonList(count: 2, shrinkWrap: true),
+              )
+            else if (_error != null)
+              StatusView.error(
+                strings: s,
+                message: _error,
+                onRetry: _load,
+                compact: true,
+                scrollable: false,
               )
             else if (_sessions.isEmpty)
               StatusView(
@@ -139,119 +169,107 @@ class _ContinuitySheetBodyState extends State<_ContinuitySheetBody> {
                 scrollable: false,
               )
             else
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+              for (final device in _sessions)
+                _deviceCard(context, device, canHandOff),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _deviceCard(
+    BuildContext context,
+    ContinuitySession dev,
+    bool canHandOff,
+  ) {
+    final s = widget.strings;
+    final statusText = !dev.online
+        ? s.tr('device_offline')
+        : dev.title.isNotEmpty
+        ? '${dev.title}${dev.artist.isNotEmpty ? ' · ${dev.artist}' : ''}${dev.snapshot?.paused == true ? ' (${s.tr('device_paused')})' : ''}'
+        : s.tr('device_idle');
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(_deviceIcon(dev.kind)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        dev.deviceName,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        statusText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
                 ),
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: _sessions.length,
-                  itemBuilder: (_, i) {
-                    final dev = _sessions[i];
-                    final statusText = !dev.online
-                        ? s.tr('device_offline')
-                        : dev.title.isNotEmpty
-                        ? '${dev.title}${dev.artist.isNotEmpty ? ' · ${dev.artist}' : ''}${dev.snapshot?.paused == true ? ' (${s.tr('device_paused')})' : ''}'
-                        : s.tr('device_idle');
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(_deviceIcon(dev.kind)),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        dev.deviceName,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                      Text(
-                                        statusText,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodySmall,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                Container(
-                                  width: 10,
-                                  height: 10,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: dev.online
-                                        ? NoemtTheme.success
-                                        : Theme.of(context).colorScheme.outline,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (dev.online) ...[
-                              const SizedBox(height: 10),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.end,
-                                children: [
-                                  if (dev.snapshot != null &&
-                                      dev.snapshot!.mediaType == 'music')
-                                    OutlinedButton(
-                                      onPressed: _busy
-                                          ? null
-                                          : () async {
-                                              setState(() => _busy = true);
-                                              try {
-                                                await widget.onTakeOver(dev);
-                                                if (context.mounted) {
-                                                  Navigator.of(context).pop();
-                                                }
-                                              } finally {
-                                                if (mounted) {
-                                                  setState(() => _busy = false);
-                                                }
-                                              }
-                                            },
-                                      child: Text(s.tr('take_over')),
-                                    ),
-                                  const SizedBox(width: 8),
-                                  FilledButton(
-                                    onPressed: (_busy || !canHandOff)
-                                        ? null
-                                        : () async {
-                                            setState(() => _busy = true);
-                                            try {
-                                              await widget.onHandOff(dev);
-                                              if (context.mounted) {
-                                                Navigator.of(context).pop();
-                                              }
-                                            } finally {
-                                              if (mounted) {
-                                                setState(() => _busy = false);
-                                              }
-                                            }
-                                          },
-                                    child: Text(s.tr('hand_off_here')),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ],
+                Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: dev.online
+                        ? NoemtTheme.success
+                        : Theme.of(context).colorScheme.outline,
+                  ),
+                ),
+              ],
+            ),
+            if (dev.online) ...[
+              const SizedBox(height: 10),
+              if (_failedDevice == dev.deviceId)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _transferError!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: Space.sm,
+                  runSpacing: Space.sm,
+                  children: [
+                    if (dev.snapshot?.mediaType == 'music')
+                      OutlinedButton(
+                        onPressed: _busy
+                            ? null
+                            : () => _transfer(dev, widget.onTakeOver),
+                        child: Text(
+                          s.tr('take_over'),
+                          textAlign: TextAlign.center,
                         ),
                       ),
-                    );
-                  },
+                    FilledButton(
+                      onPressed: _busy || !canHandOff
+                          ? null
+                          : () => _transfer(dev, widget.onHandOff),
+                      child: Text(
+                        s.tr('hand_off_here'),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ],
                 ),
               ),
+            ],
           ],
         ),
       ),

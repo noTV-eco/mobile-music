@@ -502,7 +502,8 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
       await _continuity!.handoffToDevice(target, _state);
     },
     onTakeOver: (remote) async {
-      await _continuity!.takeOverFrom(remote);
+      final playing = await _continuity!.takeOverFrom(remote);
+      if (playing == null) throw StateError('Device not ready');
     },
   );
 
