@@ -200,7 +200,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final store = _store;
-    final de = s.isDe;
     return Scaffold(
       appBar: AppBar(
         title: Text(s.tr('dl_title')),
@@ -261,10 +260,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                         ),
                         child: Text(
                           s.tr('dl_usage', {
-                            'used': formatBytes(usage.total, de: de),
-                            'limit': formatBytes(limit, de: de),
-                            'saved': formatBytes(usage.saved, de: de),
-                            'cached': formatBytes(usage.cached, de: de),
+                            'used': formatBytes(usage.total, de: s.isDe, ru: s.isRu),
+                            'limit': formatBytes(limit, de: s.isDe, ru: s.isRu),
+                            'saved': formatBytes(usage.saved, de: s.isDe, ru: s.isRu),
+                            'cached': formatBytes(usage.cached, de: s.isDe, ru: s.isRu),
                           }),
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: cs.onSurfaceVariant,
@@ -363,7 +362,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         : s.tr(e.pinned ? 'dl_state_saved' : 'dl_state_cached');
     final sub = [
       if (t.artist.isNotEmpty) t.artist,
-      formatBytes(t.sizeBytes, de: s.isDe),
+      formatBytes(t.sizeBytes, de: s.isDe, ru: s.isRu),
       ?state,
     ].join(' · ');
     final audio = _audio;
@@ -460,14 +459,14 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         ),
         ListTile(
           title: Text(
-            s.tr('dl_limit', {'limit': formatBytes(st.limitBytes, de: s.isDe)}),
+            s.tr('dl_limit', {'limit': formatBytes(st.limitBytes, de: s.isDe, ru: s.isRu)}),
           ),
           subtitle: Slider(
             value: idx.toDouble(),
             min: 0,
             max: (offlineLimitSteps.length - 1).toDouble(),
             divisions: offlineLimitSteps.length - 1,
-            label: formatBytes(st.limitBytes, de: s.isDe),
+            label: formatBytes(st.limitBytes, de: s.isDe, ru: s.isRu),
             onChanged: (v) => store.updateSettings(
               st.copyWith(limitBytes: offlineLimitSteps[v.round()]),
             ),

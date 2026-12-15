@@ -512,8 +512,10 @@ class OfflineStore extends ChangeNotifier {
 }
 
 /// Short human size: 1.5 GB / 1,5 GB.
-String formatBytes(int bytes, {bool de = false}) {
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+String formatBytes(int bytes, {bool de = false, bool ru = false}) {
+  final units = ru
+      ? const ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ']
+      : const ['B', 'KB', 'MB', 'GB', 'TB'];
   var x = bytes.toDouble().clamp(0, double.infinity);
   var i = 0;
   while (x >= 1024 && i < units.length - 1) {
@@ -523,6 +525,6 @@ String formatBytes(int bytes, {bool de = false}) {
   final digits = (i == 0 || x >= 100) ? 0 : 1;
   var s = x.toStringAsFixed(digits);
   if (digits == 1 && s.endsWith('.0')) s = s.substring(0, s.length - 2);
-  if (de) s = s.replaceAll('.', ',');
+  if (de || ru) s = s.replaceAll('.', ',');
   return '$s ${units[i]}';
 }
