@@ -190,12 +190,9 @@ class ContinuityService {
     if (snap == null) {
       throw const ApiException(400, 'Nothing playing');
     }
-    final res = await api.handoffTo(target.deviceId, snap);
-    final handoffId = (res['handoffId'] ?? '').toString();
-    if (handoffId.isNotEmpty) {
-      _once('pause:$handoffId');
-    }
-    return res;
+    // The response confirms the target. Only PAUSE_HANDOFF carries the
+    // source's keepWorker flag and may consume the pause event, even if late.
+    return api.handoffTo(target.deviceId, snap);
   }
 
   Future<PlaybackSnapshot?> takeOverFrom(ContinuitySession remote) async {
