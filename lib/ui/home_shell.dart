@@ -292,14 +292,13 @@ class _MusicHomeShellState extends State<MusicHomeShell> {
         onIncomingHandoff: _receiveHandoff,
         onHandoffFinished: _finishHandoff,
         onPlaybackChanged: _accountPlayback,
-        onPauseHandoff: (_, keepWorker) async {
+        onPauseHandoff: (_, _) async {
           final handler = MusicNotifications.instance.audioHandler;
           if (!mounted || handler == null || !handler.localAudioActive) return;
           final owned = _localAudio;
           // Displacement has already moved the account. Do not send a stop.
           if (owned) setState(() => _localAudio = false);
           await handler.stopLocal();
-          if (owned && !keepWorker) await widget.api.pause();
         },
       );
       _continuity!.init(userKey: widget.session.userKey).then(

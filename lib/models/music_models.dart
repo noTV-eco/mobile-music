@@ -812,6 +812,9 @@ class MusicSessions {
   final bool hasPlayback;
   final PlaybackSnapshot? music;
 
+  String get ownerId =>
+      outputId.isNotEmpty ? outputId : music?.sourceDeviceId ?? '';
+
   factory MusicSessions.fromJson(Map<String, dynamic> data) {
     final output = data['output'];
     final playback = data['playback'];

@@ -8,6 +8,7 @@ import 'package:noemt_music/api/music_api.dart';
 import 'package:noemt_music/auth/sso_client.dart';
 import 'package:noemt_music/models/music_models.dart';
 import 'package:noemt_music/services/continuity_service.dart';
+import 'package:noemt_music/services/sse_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -20,7 +21,9 @@ void main() {
         SharedPreferences.setMockInitialValues({});
         final stream = Completer<http.Response>();
         final drained = Completer<void>();
+        final handled = Completer<void>();
         final paused = <bool>[];
+        var transferred = false;
         const event =
             'event: PAUSE_HANDOFF\n'
             'data: {"handoffId":"test","keepWorker":true}\n\n';
@@ -36,9 +39,13 @@ void main() {
         final client = MockClient((req) async {
           if (req.url.path.endsWith('/events')) return stream.future;
           if (req.url.path.endsWith('/sessions')) {
-            return http.Response('{}', 200);
+            return http.Response(
+              transferred ? '{"output":{"deviceId":"target"}}' : '{}',
+              200,
+            );
           }
           expect(req.url.path, endsWith('/handoff'));
+          transferred = true;
           if (eventFirst) {
             deliver();
             await drained.future.timeout(const Duration(seconds: 2));
@@ -51,7 +58,10 @@ void main() {
             httpClient: client,
           ),
           onIncomingHandoff: (_, _) async => false,
-          onPauseHandoff: (_, keepWorker) async => paused.add(keepWorker),
+          onPauseHandoff: (_, keepWorker) async {
+            paused.add(keepWorker);
+            handled.complete();
+          },
           onSessionsChanged: drained.complete,
         );
         addTearDown(devices.dispose);
@@ -62,11 +72,15 @@ void main() {
         );
         if (!eventFirst) deliver();
         await drained.future.timeout(const Duration(seconds: 2));
+        await handled.future.timeout(const Duration(seconds: 2));
         expect(paused, [true]);
       },
     );
   }
-  Future<ContinuityService> service(MockClient client) async {
+  Future<ContinuityService> service(
+    MockClient client, {
+    Future<void> Function(String, bool)? onPause,
+  }) async {
     SharedPreferences.setMockInitialValues({
       'noemt_continuity_device_id': 'phone1',
     });
@@ -76,13 +90,86 @@ void main() {
         httpClient: client,
       ),
       onIncomingHandoff: (_, _) async => false,
-      onPauseHandoff: (_, _) async {},
+      onPauseHandoff: onPause ?? (_, _) async {},
       enableSse: false,
     );
     addTearDown(devices.dispose);
     await devices.init();
     return devices;
   }
+
+  SseEvent pause(String id) => SseEvent(
+    event: 'PAUSE_HANDOFF',
+    data: '{"mediaType":"music","handoffId":"$id","targetDeviceName":"TV"}',
+  );
+
+  test('a delayed pause respects the current output and music source', () async {
+    final pauses = <(String, bool)>[];
+    final reads = <String?>[];
+    final replies = [
+      '{}',
+      '{"output":{"deviceId":"phone1"},"playback":{"music":null}}',
+      '{"playback":{"music":{"mediaType":"music","sourceDeviceId":"phone1"}}}',
+      '{"output":{"deviceId":"tv-room"},"playback":{"video":{"sourceDeviceId":"phone1"}}}',
+    ];
+    final devices = await service(
+      MockClient((req) async {
+        reads.add(req.url.queryParameters['deviceId']);
+        return http.Response(replies.removeAt(0), 200);
+      }),
+      onPause: (name, keepWorker) async => pauses.add((name, keepWorker)),
+    );
+    final revision = devices.outputRevision;
+    await devices.handleEvent(pause('missing'));
+    await devices.handleEvent(pause('first'));
+    await devices.handleEvent(pause('second'));
+    expect(pauses, isEmpty);
+    expect(devices.outputRevision, revision);
+    await devices.handleEvent(pause('away'));
+    await devices.handleEvent(pause('away'));
+    expect(pauses, [('TV', true)]);
+    expect(reads, ['phone1', 'phone1', 'phone1', 'phone1']);
+  });
+
+  test('a reclaim supersedes an in-flight pause check', () async {
+    final requested = Completer<void>();
+    final oldSessions = Completer<http.Response>();
+    final claiming = Completer<void>();
+    final grant = Completer<http.Response>();
+    var pauses = 0;
+    final devices = await service(
+      MockClient((req) async {
+        if (req.url.path.endsWith('/claim-output')) {
+          claiming.complete();
+          return grant.future;
+        }
+        if (!requested.isCompleted) {
+          requested.complete();
+          return oldSessions.future;
+        }
+        return http.Response('{}', 200);
+      }),
+      onPause: (_, _) async {
+        pauses++;
+      },
+    );
+    final checking = devices.handleEvent(pause('before-claim'));
+    await requested.future.timeout(const Duration(seconds: 2));
+    final reclaim = devices.claimLocalOutput();
+    await claiming.future.timeout(const Duration(seconds: 2));
+    await devices.handleEvent(pause('during-claim'));
+    grant.complete(
+      http.Response('{"granted":true,"output":{"deviceId":"phone1"}}', 200),
+    );
+    expect(await reclaim, isTrue);
+    final revision = devices.outputRevision;
+    oldSessions.complete(
+      http.Response('{"output":{"deviceId":"tv-room"}}', 200),
+    );
+    await checking;
+    expect(devices.outputRevision, revision);
+    expect(pauses, 0);
+  });
 
   test('an observer transfers only the canonical music, never the stale device song', () async {
     final requests = <Map<String, dynamic>>[];
@@ -220,9 +307,10 @@ void main() {
 
   test('pending replies keep audio, an output conflict silences it without stopping', () async {
     SharedPreferences.setMockInitialValues({});
-    var paused = 0;
+    final pauses = <bool>[];
     final requests = <Map<String, dynamic>>[];
     final client = MockClient((req) async {
+      if (req.url.path.endsWith('/sessions')) return http.Response('', 503);
       requests.add(jsonDecode(req.body) as Map<String, dynamic>);
       return http.Response(
         jsonEncode({
@@ -239,19 +327,18 @@ void main() {
         httpClient: client,
       ),
       onIncomingHandoff: (_, _) async => false,
-      onPauseHandoff: (_, keepWorker) async {
-        expect(keepWorker, isTrue);
-        paused++;
-      },
+      onPauseHandoff: (_, keepWorker) async => pauses.add(keepWorker),
       enableSse: false,
     );
     addTearDown(devices.dispose);
     await devices.init();
     const state = AppleState(songId: 'song', playing: true);
+    await devices.handleEvent(pause('offline'));
+    expect(pauses, isEmpty);
     await devices.sendHeartbeat(state, localAudioActive: true);
-    expect(paused, 0);
+    expect(pauses, isEmpty);
     await devices.sendHeartbeat(state, localAudioActive: true);
-    expect(paused, 1);
+    expect(pauses, [true]);
     expect(requests, hasLength(2));
     expect(requests.any((request) => request.containsKey('stopped')), isFalse);
   });
@@ -291,13 +378,15 @@ void main() {
         calls.add(req.url.path.split('/').last);
         return http.Response('{"ok":true}', success ? 200 : 404);
       });
-      final devices = ContinuityService(
+      late final ContinuityService devices;
+      devices = ContinuityService(
         api: MusicApi(
           sso: SsoClient(store: MemoryCookieStore()),
           httpClient: client,
         ),
         onIncomingHandoff: (_, _) async {
           calls.add('prepare');
+          await devices.handleEvent(pause('during-prepare'));
           return true;
         },
         onPauseHandoff: (_, _) async => calls.add('pause'),

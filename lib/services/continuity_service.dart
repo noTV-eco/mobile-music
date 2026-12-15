@@ -43,6 +43,7 @@ class ContinuityService {
   bool _receiving = false;
   bool _polling = false;
   int _revision = 0;
+  int? _claimRevision;
   bool Function()? _localAudio;
   AppleState Function()? _state;
 
@@ -79,7 +80,7 @@ class ContinuityService {
           kind: 'phone',
         ),
         headersProvider: () => api.authHeaders,
-        onEvent: _onSseEvent,
+        onEvent: handleEvent,
       )..start();
     }
   }
@@ -115,7 +116,7 @@ class ContinuityService {
     return true;
   }
 
-  void _onSseEvent(SseEvent ev) async {
+  Future<void> handleEvent(SseEvent ev) async {
     if (_disposed) return;
     try {
       final data = jsonDecode(ev.data);
@@ -145,10 +146,26 @@ class ContinuityService {
       } else if (ev.event == 'PAUSE_HANDOFF') {
         if (data['mediaType'] != null && data['mediaType'] != 'music') return;
         final handoffId = (data['handoffId'] ?? '').toString();
-        if (handoffId.isEmpty || !_once('pause:$handoffId')) return;
+        if (handoffId.isEmpty ||
+            !_once('pause:$handoffId') ||
+            _receiving ||
+            _claimRevision == _revision) {
+          return;
+        }
+        // A replay can arrive after this phone has reclaimed the output.
+        // Check a fresh snapshot even if a pre-transfer poll is in flight.
+        final revision = _revision;
+        final current = await api.continuitySessions(deviceId: _deviceId);
+        if (_disposed ||
+            revision != _revision ||
+            current.ownerId.isEmpty ||
+            current.ownerId == _deviceId) {
+          return;
+        }
         _revision++;
         final targetName = (data['targetDeviceName'] ?? '').toString();
-        await onPauseHandoff(targetName, data['keepWorker'] == true);
+        // A displaced receiver must never pause the account worker.
+        await onPauseHandoff(targetName, true);
       } else if (ev.event == 'QUEUE_UPDATED') {
         onSessionsChanged?.call();
       }
@@ -228,9 +245,7 @@ class ContinuityService {
       final res = await _sessions();
       if (_disposed || rev != _revision || _receiving) return;
       // Recover even when the source missed its PAUSE_HANDOFF event.
-      final owner = res.outputId.isNotEmpty
-          ? res.outputId
-          : res.music?.sourceDeviceId ?? '';
+      final owner = res.ownerId;
       final cleared = res.hasPlayback && res.music == null && owner.isEmpty;
       if (_localAudio?.call() == true &&
           (cleared || (owner.isNotEmpty && owner != _deviceId))) {
@@ -278,20 +293,25 @@ class ContinuityService {
   Future<bool> claimLocalOutput({bool pullHere = false}) async {
     if (_disposed || _receiving || _deviceId.isEmpty) return false;
     final revision = ++_revision;
-    final res = await _sessions();
-    if (_disposed || revision != _revision) return false;
-    final song = _source(res, _state?.call() ?? const AppleState());
-    final source = song?.sourceDeviceId ?? res.outputId;
-    if (source.isNotEmpty && source != _deviceId) {
-      if (!pullHere || song == null) return false;
-      // This device receives HANDOFF over SSE. Only that path opens audio.
-      await api.handoffTo(_deviceId, song);
-      return false;
+    _claimRevision = revision;
+    try {
+      final res = await _sessions();
+      if (_disposed || revision != _revision) return false;
+      final song = _source(res, _state?.call() ?? const AppleState());
+      final source = song?.sourceDeviceId ?? res.outputId;
+      if (source.isNotEmpty && source != _deviceId) {
+        if (!pullHere || song == null) return false;
+        // This device receives HANDOFF over SSE. Only that path opens audio.
+        await api.handoffTo(_deviceId, song);
+        return false;
+      }
+      final granted = await api.claimOutput(_deviceId);
+      if (_disposed || revision != _revision || !granted) return false;
+      _revision++;
+      return true;
+    } finally {
+      if (_claimRevision == revision) _claimRevision = null;
     }
-    final granted = await api.claimOutput(_deviceId);
-    if (_disposed || revision != _revision || !granted) return false;
-    _revision++;
-    return true;
   }
 
   Future<Map<String, dynamic>> handoffToDevice(
@@ -303,7 +323,7 @@ class ContinuityService {
     if (_disposed || snap == null || snap.sourceDeviceId == target.deviceId) {
       throw const ApiException(409, 'No transferable song');
     }
-    // Only PAUSE_HANDOFF carries the source's keepWorker flag, even if late.
+    // Ownership checks silence only the local stream after a transfer.
     return api.handoffTo(target.deviceId, snap);
   }
 
